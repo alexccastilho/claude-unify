@@ -27,6 +27,11 @@ export function readJson(file, fallback) {
   }
 }
 
+// For files in the cloud folder: a planted link must not be written through.
+export function dropLink(file) {
+  if (isSymlink(file)) fs.unlinkSync(file);
+}
+
 // A linked settings file (dotfiles) is written where it really is.
 export function realFile(file) {
   try {

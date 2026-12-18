@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { openBuffer, sealBuffer } from './crypto.mjs';
-import { MAX_ENTRY_BYTES, MAX_ENTRY_FILES, entryHash, listFiles } from './util.mjs';
+import { MAX_ENTRY_BYTES, MAX_ENTRY_FILES, dropLink, entryHash, listFiles } from './util.mjs';
 
 export const MAX_PACKED = 2 * MAX_ENTRY_BYTES; // base64 and names included
 // Names accepted by every system.
@@ -22,6 +22,7 @@ export function writePack(key, src, dst) {
   const isDir = fs.statSync(src).isDirectory();
   const files = isDir ? Object.fromEntries(listFiles(src).map((rel) => [rel, readOne(path.join(src, rel))])) : { '': readOne(src) };
   fs.mkdirSync(path.dirname(dst), { recursive: true });
+  dropLink(dst);
   fs.writeFileSync(dst, sealBuffer(key, gzipSync(JSON.stringify({ type: isDir ? 'dir' : 'file', files }))));
 }
 

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { keyCheck, keyMatches, openBuffer, sealBuffer } from './crypto.mjs';
 import { t } from './i18n.mjs';
 import { homeDir } from './paths.mjs';
-import { readJson, writeJson } from './util.mjs';
+import { dropLink, readJson, writeJson } from './util.mjs';
 
 export const FOLDER = 'ClaudeUnify';
 const MY_DRIVE = ['My Drive', 'Meu Drive', 'Mi unidad', 'Mon Drive', 'Meine Ablage', 'Il mio Drive', 'O meu disco'];
@@ -141,7 +141,7 @@ export function readSealedJson(key, file) {
 
 export function writeSealedJson(key, file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  if (isLink(file)) fs.unlinkSync(file);
+  dropLink(file);
   fs.writeFileSync(file, sealBuffer(key, Buffer.from(JSON.stringify(data))));
 }
 

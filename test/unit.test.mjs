@@ -68,6 +68,13 @@ test('home and cloud paths become placeholders and come back on another computer
   }
 });
 
+test('a Windows path and its spelling on the other systems mean the same here', () => {
+  const win = '{{HOME}}\\tools\\x.js';
+  const posix = '{{HOME_POSIX}}/tools/x.js';
+  const same = fromPortableString(win, '/home/ann') === fromPortableString(posix, '/home/ann');
+  assert.equal(same, process.platform !== 'win32');
+});
+
 test('password layer: round trip, wrong key, plain data refused when there is a password', () => {
   const key = deriveKey('a long password', newSalt());
   const other = deriveKey('another password', newSalt());

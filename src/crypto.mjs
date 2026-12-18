@@ -2,6 +2,7 @@
 // as is: access to the cloud account is then the only protection.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { dropLink } from './util.mjs';
 
 const CHECK = 'claude-unify';
 const CHUNK = 1 << 20;
@@ -45,6 +46,7 @@ export function sealFile(key, src, length, dst) {
   const input = fs.openSync(src, 'r');
   let output;
   try {
+    dropLink(dst);
     output = fs.openSync(dst, 'w');
     const iv = crypto.randomBytes(12);
     const c = key ? crypto.createCipheriv('aes-256-gcm', bytes(key), iv) : null;

@@ -100,6 +100,28 @@ test('a linked file in the cloud folder is replaced, not followed', (t) => {
   assert.ok(!fs.lstatSync(file).isSymbolicLink());
 });
 
+test('a linked package or conversation in the cloud folder is replaced, not followed', (t) => {
+  const { tmp, a } = pair();
+  const chat = a.c('projects', 'Z--app', 's.jsonl');
+  write(chat, '{"n":1}\n');
+  a.run('sync');
+  const outside = path.join(tmp, 'outside.txt');
+  write(outside, 'keep');
+  const planted = ['files', 'blobs'].map((d) => path.join(a.ownCloud(), d, fs.readdirSync(path.join(a.ownCloud(), d))[0]));
+  try {
+    for (const f of planted) {
+      fs.rmSync(f);
+      fs.symlinkSync(outside, f, 'file');
+    }
+  } catch {
+    return t.skip('file links not allowed here');
+  }
+  write(chat, '{"n":1}\n{"n":2}\n');
+  a.run('sync');
+  assert.equal(fs.readFileSync(outside, 'utf8'), 'keep');
+  for (const f of planted) assert.ok(fs.lstatSync(f).isFile(), f);
+});
+
 test('updating or removing a skill keeps its repository and what is not synced', () => {
   for (const linked of [true, false]) {
     const { tmp, a, b } = pair();
