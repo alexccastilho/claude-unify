@@ -6,7 +6,7 @@ import { kindOf, nameOf } from './merge.mjs';
 import { readPack } from './pack.mjs';
 import { P, claudeDir, claudeJsonPath, fromPortable, unifyDir } from './paths.mjs';
 import { fillSecrets } from './snapshot.mjs';
-import { copyEntry, isPlainObject, readJson, removeEntry, timestamp, writeJson } from './util.mjs';
+import { copyEntry, isPlainObject, moveEntry, readJson, timestamp, writeJson } from './util.mjs';
 
 // The cloud app has not finished bringing the content: try again later, not a failure.
 export class Pending extends Error {}
@@ -89,9 +89,10 @@ function applyFile(o, { key, others }, backupDir) {
       });
       if (!ready) throw new Pending(t('conteúdo ainda chegando pela nuvem', 'content still arriving from the cloud'));
     }
-    if (fs.existsSync(local)) copyEntry(local, path.join(backupDir, rel));
-    if (o.op === 'remove') removeEntry(local);
-    else copyEntry(tmp, local);
+    const backup = path.join(backupDir, rel);
+    if (o.op === 'remove') return moveEntry(local, backup);
+    if (fs.existsSync(local)) copyEntry(local, backup);
+    copyEntry(tmp, local);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

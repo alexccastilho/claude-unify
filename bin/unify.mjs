@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { CloudUnavailable, cloudDir, detectCloudFolders, readOptions, writeOptions } from '../src/cloud.mjs';
+import { CloudUnavailable, cloudDir, detectCloudFolders, publishedState, readOptions, writeOptions } from '../src/cloud.mjs';
 import { deriveKey, keyCheck, keyMatches, newSalt } from '../src/crypto.mjs';
 import { currentLang, setLang, t } from '../src/i18n.mjs';
 import { appOutdated, appScript, installApp, installSchedule, removeLegacyInstall, uninstallSchedule } from '../src/install.mjs';
@@ -91,6 +91,7 @@ function section(title, list, max = 40) {
 
 function printConfig(r) {
   if (r.skipped) return console.log(r.skipped);
+  printLarge(r);
   const inSync = () => console.log(t('Configuração: tudo sincronizado.', 'Configuration: everything in sync.'));
   if (r.dryRun) {
     section(t('Mudaria nesta máquina:', 'Would change on this machine:'), r.localOps.map(describeOp));
@@ -106,6 +107,10 @@ function printConfig(r) {
   }
   section(t('Conflitos (mudou nos dois lados):', 'Conflicts (changed on both sides):'),
     r.conflicts.map((c) => `${c.id}: ${c.winner === 'local' ? t('fica o desta máquina', 'this machine wins') : t('fica o da nuvem', 'the cloud wins')}`));
+}
+
+function printLarge(r) {
+  section(t('Grande demais para sincronizar (limite de 64 MB ou 10 mil arquivos):', 'Too large to sync (limit of 64 MB or 10 thousand files):'), r.large || []);
 }
 
 function printSessions(r) {
@@ -195,7 +200,15 @@ async function cmdSetup(args) {
       `No claude-unify data found in ${cloudRoot}. If you already set up another computer, wait for the cloud app to finish downloading or check the folder. If this is the first one, repeat with --first.`));
   }
   if (!first && args['no-secrets'] && options.secrets) throw new Error(t('A escolha sobre senhas foi feita no primeiro computador e vale para todos.', 'The choice about passwords was made on the first computer and applies to all.'));
-  if (!first && args.password && !options.password) throw new Error(t('A senha extra só pode ser criada no primeiro computador.', 'The extra password can only be created on the first computer.'));
+  const published = publishedState(cloudRoot);
+  if (first && published.any) {
+    throw new Error(t(`Já existem dados de outros computadores em ${cloudDir(cloudRoot)}, mas falta o arquivo options.json. Espere a nuvem terminar de baixar. Para começar do zero, apague antes a pasta ClaudeUnify.`,
+      `There is data from other computers in ${cloudDir(cloudRoot)}, but options.json is missing. Wait for the cloud app to finish downloading. To start over, delete the ClaudeUnify folder first.`));
+  }
+  if (!first && !options.password && (published.encrypted || args.password || (old.key && old.cloudRoot === cloudRoot))) {
+    throw new Error(t('Esta pasta deveria ter senha extra, mas o options.json diz que não. Alguém pode ter alterado a pasta. Nada foi enviado. Para começar do zero, apague a pasta ClaudeUnify e configure de novo.',
+      'This folder should have an extra password, but options.json says it does not. Someone may have changed the folder. Nothing was sent. To start over, delete the ClaudeUnify folder and set up again.'));
+  }
   const { key, salt } = await passwordFor(options, args.password && first);
 
   const label = (args.name || os.hostname()).replace(/[^\w-]/g, '-').slice(0, 40) || 'machine';
@@ -208,6 +221,7 @@ async function cmdSetup(args) {
     machine,
     cloudRoot,
     lang: currentLang(),
+    secrets: first ? !args['no-secrets'] : options.secrets === true && !(sameGroup && old.secrets === false),
     roots,
     sessions: without ? !without.includes('sessions') : old.sessions !== false,
     exclude: without ? [...(old.exclude || []).filter((p) => !all.includes(p)), ...without.flatMap((c) => CATEGORIES[c])] : old.exclude || [],
@@ -232,6 +246,7 @@ async function cmdSetup(args) {
 
   stopWatcher(); // an old watcher runs old code
   fs.mkdirSync(unifyDir(), { recursive: true });
+  fs.chmodSync(unifyDir(), 0o700); // backups and logs stay private too
   if (first) writeOptions(cloudRoot, { secrets: !args['no-secrets'], key, salt });
   removeLegacyInstall();
   if (machine !== old.machine) {
@@ -239,7 +254,6 @@ async function cmdSetup(args) {
     for (const f of [P.base(), P.sessionsIndex(), P.sessionsLast(), P.lastError()]) fs.rmSync(f, { force: true });
   }
   writeJson(P.config(), config);
-  fs.chmodSync(P.config(), 0o600);
   installApp();
   printConfig(sync());
   if (days) {

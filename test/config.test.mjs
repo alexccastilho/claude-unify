@@ -273,6 +273,16 @@ test('pause stops the background work and resume brings it back', () => {
   assert.ok(fs.existsSync(b.c('agents', 'new.md')));
 });
 
+test('local files stay readable only by their owner', { skip: process.platform === 'win32' }, () => {
+  const { b } = pair();
+  b.run('pause');
+  b.run('exclude', 'mcp:srv');
+  const mode = (f) => fs.statSync(f).mode & 0o777;
+  assert.equal(mode(b.unify('config.json')), 0o600);
+  assert.equal(mode(b.json), 0o600);
+  assert.equal(mode(b.unify()), 0o700);
+});
+
 test('setup removes the hooks of version 1 and keeps the others', () => {
   const w = world();
   const a = w.machine('anna');

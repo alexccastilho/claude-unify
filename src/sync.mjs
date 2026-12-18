@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { applyLocal, pruneBackups } from './apply.mjs';
-import { openCloud, readSealedJson, writeSealedJson } from './cloud.mjs';
+import { openCloud, pruneCloudDir, readSealedJson, writeSealedJson } from './cloud.mjs';
 import { setLang, t } from './i18n.mjs';
 import { diff, filterMap, kindOf, makeExcluder, merge3, nameOf } from './merge.mjs';
 import { writePack } from './pack.mjs';
@@ -70,11 +70,14 @@ function syncOnce({ dryRun, confirmRemovals, config }) {
   const cloud = openCloud(config);
   const { secrets } = cloud.options;
   const excluded = makeExcluder(config.exclude);
-  const keep = (id) => !excluded(id) && (secrets || !id.startsWith('settings.env.'));
+  // An item over the limit is left alone everywhere: it is not a removal.
+  const large = [];
+  const snapshot = snapshotLocal({ secrets, onLarge: (id) => large.push(id) });
+  const keep = (id) => !excluded(id) && !large.includes(id) && (secrets || !id.startsWith('settings.env.'));
   const saved = readJson(P.base(), null);
   const ownVersions = filterMap(new Map(Object.entries(saved?.versions || {})), keep);
   const base = saved ? filterMap(new Map(Object.entries(saved.values)), keep) : null;
-  const local = filterMap(snapshotLocal({ secrets }), keep);
+  const local = filterMap(snapshot, keep);
 
   if (base && !confirmRemovals) {
     const gone = [...base.keys()].filter((id) => !local.has(id)).length;
@@ -98,7 +101,7 @@ function syncOnce({ dryRun, confirmRemovals, config }) {
   const localOps = diff(local, merged);
   const published = new Map([...ownVersions].filter(([, v]) => !v.deleted).map(([id, v]) => [id, v.value]));
   const sendOps = diff(published, merged).filter((o) => equal(o.to, local.get(o.id)));
-  if (dryRun) return { dryRun: true, localOps, sendOps, conflicts, firstSync: !base, others: cloud.others.length };
+  if (dryRun) return { dryRun: true, localOps, sendOps, conflicts, firstSync: !base, others: cloud.others.length, large };
 
   const { done, failed } = applyLocal(localOps, cloud);
   const failedIds = new Set(failed.map((f) => f.id));
@@ -124,7 +127,7 @@ function syncOnce({ dryRun, confirmRemovals, config }) {
   writeJson(P.base(), { values: Object.fromEntries(values), versions });
   fs.rmSync(P.lastError(), { force: true });
   pruneBackups();
-  return report({ config, at, done, failed, conflicts, sendOps });
+  return { ...report({ config, at, done, failed, conflicts, sendOps }), large };
 }
 
 // Contents go first, the list goes last: a listed file is already on its way.
@@ -143,7 +146,7 @@ function publish(cloud, config, versions, at) {
   if (!equal(readSealedJson(cloud.key, file)?.items, versions)) {
     writeSealedJson(cloud.key, file, { v: 1, machine: config.machine, at, items: versions });
   }
-  for (const name of fs.readdirSync(filesDir)) if (!wanted.has(name)) fs.rmSync(path.join(filesDir, name), { force: true });
+  pruneCloudDir(filesDir, wanted);
 }
 
 function report({ config, at, done, failed, conflicts, sendOps }) {

@@ -3,7 +3,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CloudUnavailable, openCloud, readSealedJson, writeSealedJson } from './cloud.mjs';
+import { CloudUnavailable, openCloud, pruneCloudDir, readSealedJson, writeSealedJson } from './cloud.mjs';
 import { openFile, sealFile } from './crypto.mjs';
 import { syncHistory } from './history.mjs';
 import { safeRelative } from './pack.mjs';
@@ -299,8 +299,8 @@ function pass(cloud, config, { dryRun, cooldownMs }) {
       const tmp = `${target}${TMP_SUFFIX}`;
       try {
         fs.mkdirSync(path.dirname(target), { recursive: true });
-        openFile(cloud.key, path.join(other.dir, 'blobs', blobName(rel)), tmp);
-        if (fs.statSync(tmp).size !== r.len || hashFile(tmp, r.len) !== r.sha) throw new Error('incomplete');
+        openFile(cloud.key, path.join(other.dir, 'blobs', blobName(rel)), tmp, r.len);
+        if (hashFile(tmp, r.len) !== r.sha) throw new Error('incomplete');
       } catch {
         fs.rmSync(tmp, { force: true });
         result.pending++; // the cloud app has not finished bringing it
@@ -373,7 +373,7 @@ function pass(cloud, config, { dryRun, cooldownMs }) {
   result.history = history.added;
   if (dryRun) return { dryRun: true, ...result, others: others.map((o) => ({ machine: o.machine, at: o.manifest.at })) };
 
-  for (const name of fs.readdirSync(blobsDir)) if (!wanted.has(name)) fs.rmSync(path.join(blobsDir, name), { force: true });
+  pruneCloudDir(blobsDir, wanted);
   if (!equal(previous?.files, files) || !equal(previous?.removed, removed)) {
     writeSealedJson(cloud.key, ownFile, { v: 1, machine: config.machine, at: new Date().toISOString(), files, removed });
   }

@@ -53,12 +53,13 @@ Para abrir em outro computador uma conversa de um projeto, a pasta do projeto pr
 
 - **Quem abre a sua conta de nuvem lê tudo isso.** Conversas e, por padrão, senhas de MCP ficam legíveis na pasta `ClaudeUnify`. Quem puder alterar essa pasta também pode fazer comandos rodarem nos seus computadores, porque hooks e MCP são comandos. **Nunca compartilhe essa pasta** e use verificação em duas etapas na conta.
 - `--no-secrets`, no primeiro computador, deixa `env` e `headers` dos MCP e o `settings.env` fora da nuvem. Senhas escritas direto no comando ou no endereço de um MCP continuam indo.
-- `--password`, no primeiro computador e em um terminal seu, protege o conteúdo com uma senha extra. Se você a perder, a cópia da nuvem não pode ser lida.
+- `--password`, no primeiro computador e em um terminal seu, protege o conteúdo com uma senha extra. Use `--password` também nos outros: assim o setup recusa a pasta se alguém tiver tirado a proteção. Se você perder a senha, a cópia da nuvem não pode ser lida.
 - **Uma conversa por vez em um lugar.** Se a mesma conversa for continuada em dois computadores ao mesmo tempo, fica a mais longa e a outra vai para `~/.claude-unify/backups`.
 - O Claude Code apaga conversas com mais de 30 dias. Para guardar mais, use `--keep-days 365` no setup.
+- Skills e pastas com mais de 64 MB ficam de fora, com aviso. Atalhos que apontam para fora da skill não são enviados.
 - O Claude Code dentro do navegador (claude.ai/code) não usa esta pasta.
 
-Antes de mudar ou apagar algo, o programa guarda uma cópia em `~/.claude-unify/backups`. Se mais da metade dos itens sumir de uma vez, ele para e pede confirmação.
+Antes de mudar ou apagar algo, o programa guarda uma cópia em `~/.claude-unify/backups`. As cópias ficam por 30 dias. Se 10 ou mais itens, e mais da metade do total, sumirem de um computador de uma vez, ele para e pede confirmação antes de repassar a remoção.
 
 ---
 
@@ -109,12 +110,13 @@ To open a project's conversation on another computer, the project folder must ex
 
 - **Whoever opens your cloud account can read all of this.** Conversations and, by default, MCP passwords are readable in the `ClaudeUnify` folder. Whoever can change that folder can also make commands run on your computers, because hooks and MCP servers are commands. **Never share that folder**, and turn on two-step verification for the account.
 - `--no-secrets`, on the first computer, keeps MCP `env` and `headers` and `settings.env` out of the cloud. Passwords written directly in an MCP command or address still go.
-- `--password`, on the first computer and in a terminal of your own, protects the content with an extra password. If you lose it, the cloud copy cannot be read.
+- `--password`, on the first computer and in a terminal of your own, protects the content with an extra password. Use `--password` on the others too: setup then refuses the folder if someone removed the protection. If you lose the password, the cloud copy cannot be read.
 - **One conversation, one place at a time.** If the same conversation is continued on two computers at once, the longer one stays and the other goes to `~/.claude-unify/backups`.
 - Claude Code deletes conversations older than 30 days. To keep them longer, use `--keep-days 365` in setup.
+- Skills and folders over 64 MB stay out, with a notice. Links that point outside the skill are not sent.
 - Claude Code in the browser (claude.ai/code) does not use this folder.
 
-Before changing or deleting anything, the program keeps a copy in `~/.claude-unify/backups`. If more than half of the items disappear at once, it stops and asks for confirmation.
+Before changing or deleting anything, the program keeps a copy in `~/.claude-unify/backups`. Copies are kept for 30 days. If 10 or more items, and more than half of the total, disappear from a computer at once, it stops and asks for confirmation before passing the removal on.
 
 ### Development
 

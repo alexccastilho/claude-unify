@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { safeRelative } from './pack.mjs';
 import { P, claudeDir, claudeJsonPath, toPortable } from './paths.mjs';
-import { entryHash, isPlainObject, readJson } from './util.mjs';
+import { entryHash, isPlainObject, isTooLarge, readJson } from './util.mjs';
 
 // settings.json keys handled by the plugin: and marketplace: items.
 const MANAGED_SETTINGS = new Set(['enabledPlugins', 'extraKnownMarketplaces']);
@@ -68,7 +68,8 @@ export function isValidItem(id, value) {
   return ['plugin', 'marketplace', 'mcp'].includes(kind) && NAME_OK.test(name);
 }
 
-export function snapshotLocal({ secrets = true } = {}) {
+// `onLarge` is told about files and folders over the size limit, which stay out.
+export function snapshotLocal({ secrets = true, onLarge } = {}) {
   const items = new Map();
   const settings = readJson(P.settings(), {});
   for (const [name, mk] of Object.entries(readJson(P.knownMarketplaces(), {}))) {
@@ -87,6 +88,7 @@ export function snapshotLocal({ secrets = true } = {}) {
   }
   const root = claudeDir();
   const addFile = (rel) => {
+    if (isTooLarge(path.join(root, rel))) return onLarge?.(`file:${rel}`);
     const h = entryHash(path.join(root, rel));
     if (h) items.set(`file:${rel}`, h);
   };

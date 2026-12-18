@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { openBuffer, sealBuffer } from './crypto.mjs';
-import { entryHash, listFiles } from './util.mjs';
+import { MAX_ENTRY_BYTES, MAX_ENTRY_FILES, entryHash, listFiles } from './util.mjs';
 
-const MAX_UNPACKED = 512 * 1024 * 1024;
+export const MAX_PACKED = 2 * MAX_ENTRY_BYTES; // base64 and names included
 const SEGMENT_OK = /^[^\\/:*?"<>|\x00-\x1f]+$/;
 export const safeRelative = (rel) =>
   typeof rel === 'string' && rel.split('/').every((s) => SEGMENT_OK.test(s) && s !== '.' && s !== '..');
@@ -22,8 +22,11 @@ export function writePack(key, src, dst) {
 
 // Unpacks to `dst` (must not exist) and checks the content against `expected`.
 export function readPack(key, src, dst, expected) {
-  const pack = JSON.parse(gunzipSync(openBuffer(key, fs.readFileSync(src)), { maxOutputLength: MAX_UNPACKED }).toString('utf8'));
-  for (const [rel, f] of Object.entries(pack.files)) {
+  if (fs.statSync(src).size > MAX_PACKED) throw new Error('package too large');
+  const pack = JSON.parse(gunzipSync(openBuffer(key, fs.readFileSync(src)), { maxOutputLength: MAX_PACKED }).toString('utf8'));
+  const entries = Object.entries(pack.files);
+  if (entries.length > MAX_ENTRY_FILES) throw new Error('package too large');
+  for (const [rel, f] of entries) {
     if (pack.type === 'dir' ? !safeRelative(rel) : rel !== '') throw new Error('unsafe path in package');
     const target = pack.type === 'dir' ? path.join(dst, ...rel.split('/')) : dst;
     fs.mkdirSync(path.dirname(target), { recursive: true });

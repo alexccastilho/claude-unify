@@ -30,7 +30,8 @@ export function readJson(file, fallback) {
 export function writeJson(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
+  // Owner only: these files can hold keys and MCP passwords.
+  fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
   try {
     fs.renameSync(tmp, file);
   } catch {
@@ -41,18 +42,59 @@ export function writeJson(file, data) {
 }
 
 const IGNORED = new Set(['node_modules', '.git', '__pycache__', '.DS_Store', 'Thumbs.db']);
-const notIgnored = (p) => !IGNORED.has(path.basename(p));
+export const MAX_ENTRY_BYTES = 64 * 1024 * 1024;
+export const MAX_ENTRY_FILES = 10000;
 
-export function listFiles(root, rel = '') {
-  const out = [];
-  for (const name of fs.readdirSync(path.join(root, rel)).sort()) {
-    if (IGNORED.has(name)) continue;
-    const relPath = rel ? `${rel}/${name}` : name;
-    const st = fs.statSync(path.join(root, relPath));
-    if (st.isDirectory()) out.push(...listFiles(root, relPath));
-    else if (st.isFile()) out.push(relPath);
+function lstat(p) {
+  try {
+    return fs.lstatSync(p);
+  } catch {
+    return null;
   }
+}
+const isSymlink = (p) => lstat(p)?.isSymbolicLink() === true;
+const within = (dir, p) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+
+// Files of a folder, as relative paths. A link is followed only while it stays inside
+// the folder: a downloaded skill must not be able to carry files from elsewhere.
+export function listFiles(root) {
+  const realRoot = fs.realpathSync(root);
+  const out = [];
+  const walk = (rel, real, parents) => {
+    for (const name of fs.readdirSync(real).sort()) {
+      if (IGNORED.has(name)) continue;
+      const relPath = rel ? `${rel}/${name}` : name;
+      let target = path.join(real, name);
+      if (isSymlink(target)) {
+        try {
+          target = fs.realpathSync(target);
+        } catch {
+          continue; // broken link
+        }
+        if (!within(realRoot, target) || path.relative(realRoot, target).split(path.sep).some((s) => IGNORED.has(s))) continue;
+      }
+      const st = fs.statSync(target);
+      if (st.isDirectory()) {
+        if (!parents.includes(target)) walk(relPath, target, [...parents, target]);
+      } else if (st.isFile()) out.push(relPath);
+    }
+  };
+  walk('', realRoot, [realRoot]);
   return out;
+}
+
+export function isTooLarge(p) {
+  let st;
+  try {
+    st = fs.statSync(p);
+  } catch {
+    return false;
+  }
+  if (!st.isDirectory()) return st.size > MAX_ENTRY_BYTES;
+  const files = listFiles(p);
+  let total = 0;
+  for (const rel of files) total += fs.statSync(path.join(p, rel)).size;
+  return files.length > MAX_ENTRY_FILES || total > MAX_ENTRY_BYTES;
 }
 
 // Hash of a file or folder (following symbolic links). null if it does not exist
@@ -75,14 +117,6 @@ export function entryHash(p) {
   return { type: 'dir', hash: h.digest('hex') };
 }
 
-function isSymlink(p) {
-  try {
-    return fs.lstatSync(p).isSymbolicLink();
-  } catch {
-    return false;
-  }
-}
-
 export function removeEntry(p) {
   if (isSymlink(p)) {
     try {
@@ -95,27 +129,73 @@ export function removeEntry(p) {
   fs.rmSync(p, { recursive: true, force: true });
 }
 
-// Copies src to dst. If dst is a link to a folder (skills from `npx skills`, for
-// instance), updates the link target instead of breaking the link.
+function copyFiles(src, dst) {
+  for (const rel of listFiles(src)) {
+    const parts = rel.split('/');
+    // Whatever is in the way is replaced, and a link is never written through.
+    parts.forEach((_, i) => {
+      const p = path.join(dst, ...parts.slice(0, i + 1));
+      const st = lstat(p);
+      const isLeaf = i === parts.length - 1;
+      if (st && (st.isSymbolicLink() || st.isDirectory() === isLeaf)) removeEntry(p);
+    });
+    const target = path.join(dst, ...parts);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(src, rel), target);
+  }
+}
+
+// Makes dst equal to src. In a folder only the synced files change: a repository or
+// anything else that is not synced stays. A linked folder (skills from `npx skills`,
+// for instance) is updated where it really is, and the link is kept.
 export function copyEntry(src, dst) {
-  const srcIsDir = fs.statSync(src).isDirectory();
-  if (srcIsDir && isSymlink(dst)) {
-    let target;
-    try {
-      target = fs.realpathSync(dst);
-    } catch {
-      target = null;
-    }
-    if (target && fs.statSync(target).isDirectory()) {
-      for (const child of fs.readdirSync(target)) fs.rmSync(path.join(target, child), { recursive: true, force: true });
-      fs.cpSync(src, target, { recursive: true, dereference: true, filter: notIgnored });
-      return;
+  if (!fs.statSync(src).isDirectory()) {
+    if (lstat(dst)) removeEntry(dst);
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(src, dst);
+    return;
+  }
+  let real = null;
+  try {
+    real = fs.realpathSync(dst);
+  } catch {
+    // new, or a broken link
+  }
+  if (!real || !fs.statSync(real).isDirectory()) {
+    if (lstat(dst)) removeEntry(dst);
+    fs.mkdirSync(dst, { recursive: true });
+    real = dst;
+  }
+  const wanted = new Set(listFiles(src));
+  for (const rel of listFiles(real)) {
+    if (wanted.has(rel)) continue;
+    fs.rmSync(path.join(real, rel), { force: true });
+    for (let dir = path.dirname(rel); dir !== '.'; dir = path.dirname(dir)) {
+      try {
+        fs.rmdirSync(path.join(real, dir));
+      } catch {
+        break; // still has something
+      }
     }
   }
-  removeEntry(dst);
-  fs.mkdirSync(path.dirname(dst), { recursive: true });
-  if (srcIsDir) fs.cpSync(src, dst, { recursive: true, dereference: true, filter: notIgnored });
-  else fs.copyFileSync(src, dst);
+  copyFiles(src, real);
+}
+
+// Takes an entry away, keeping all of it in the backup, synced or not.
+export function moveEntry(src, backup) {
+  if (isSymlink(src)) {
+    copyEntry(src, backup);
+    removeEntry(src);
+    return;
+  }
+  fs.mkdirSync(path.dirname(backup), { recursive: true });
+  try {
+    fs.renameSync(src, backup);
+  } catch {
+    // Another disk, or a file in use.
+    fs.cpSync(src, backup, { recursive: true, verbatimSymlinks: true });
+    removeEntry(src);
+  }
 }
 
 export function timestamp() {

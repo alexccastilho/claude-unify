@@ -71,11 +71,11 @@ test('password layer: round trip, wrong key, plain data refused when there is a 
   fs.writeFileSync(f('src'), 'x'.repeat(3 * 1024 * 1024));
   for (const k of [null, key]) {
     sealFile(k, f('src'), 2500000, f('sealed'));
-    openFile(k, f('sealed'), f('out'));
+    openFile(k, f('sealed'), f('out'), 2500000);
     assert.equal(fs.statSync(f('out')).size, 2500000);
   }
   fs.writeFileSync(f('sealed'), fs.readFileSync(f('sealed')).subarray(0, 100000));
-  assert.throws(() => openFile(key, f('sealed'), f('bad')));
+  assert.throws(() => openFile(key, f('sealed'), f('bad'), 2500000));
   assert.ok(!fs.existsSync(f('bad')));
 });
 

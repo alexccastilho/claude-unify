@@ -75,6 +75,34 @@ export function writeOptions(root, { secrets, key, salt }) {
   return options;
 }
 
+// What the machines already published, whatever options.json says.
+export function publishedState(root) {
+  const machines = path.join(cloudDir(root), 'machines');
+  const magics = list(machines).flatMap((m) => ['config.bin', 'sessions.bin', 'history.bin'].map((f) => magicOf(path.join(machines, m, f)))).filter(Boolean);
+  return { any: magics.length > 0, encrypted: magics.some((m) => m.startsWith('CUE')) };
+}
+
+function magicOf(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const head = Buffer.alloc(4);
+    return fs.readSync(fd, head, 0, 4, 0) === 4 ? head.toString('latin1') : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+const isLink = (p) => {
+  try {
+    return fs.lstatSync(p).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
+
 export class CloudUnavailable extends Error {}
 
 export function openCloud(config) {
@@ -91,12 +119,19 @@ export function openCloud(config) {
   const others = list(machinesDir)
     .filter((n) => n !== config.machine && /^[\w.-]+$/.test(n) && !/^\.+$/.test(n) && isDir(path.join(machinesDir, n)))
     .map((n) => ({ machine: n, dir: path.join(machinesDir, n) }));
-  return { options, key: config.key || null, ownDir: path.join(machinesDir, config.machine), others };
+  const ownDir = path.join(machinesDir, config.machine);
+  // Writing or cleaning through a planted link would reach files outside the cloud folder.
+  const link = [machinesDir, ownDir, path.join(ownDir, 'files'), path.join(ownDir, 'blobs')].find(isLink);
+  if (link) throw new Error(t(`Por segurança, nada foi sincronizado: ${link} é um atalho para outra pasta. Apague esse atalho.`, `Nothing was synced, to be safe: ${link} is a link to another folder. Delete that link.`));
+  // A machine set up without secrets never sends them, even if options.json changes.
+  return { options: { ...options, secrets: options.secrets === true && config.secrets !== false }, key: config.key || null, ownDir, others };
 }
 
+const MAX_SEALED_JSON = 256 * 1024 * 1024;
 // null when missing, still being uploaded, or written with another password.
 export function readSealedJson(key, file) {
   try {
+    if (fs.statSync(file).size > MAX_SEALED_JSON) return null;
     return JSON.parse(openBuffer(key, fs.readFileSync(file)).toString('utf8'));
   } catch {
     return null;
@@ -105,5 +140,12 @@ export function readSealedJson(key, file) {
 
 export function writeSealedJson(key, file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (isLink(file)) fs.unlinkSync(file);
   fs.writeFileSync(file, sealBuffer(key, Buffer.from(JSON.stringify(data))));
+}
+
+export function pruneCloudDir(dir, wanted) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!wanted.has(e.name) && !e.isDirectory()) fs.rmSync(path.join(dir, e.name), { force: true });
+  }
 }

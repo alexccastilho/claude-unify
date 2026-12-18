@@ -67,15 +67,16 @@ export function sealFile(key, src, length, dst) {
   }
 }
 
-// Throws, and removes `dst`, if the file is incomplete or was changed.
-export function openFile(key, src, dst) {
+// Throws, and leaves no `dst`, if the content is incomplete, was changed or does not
+// have `length` bytes.
+export function openFile(key, src, dst, length) {
   const input = fs.openSync(src, 'r');
   let output;
   try {
     const { size } = fs.fstatSync(input);
     const head = Buffer.alloc(key ? 16 : 4);
     const tagSize = key ? 16 : 0;
-    if (size < head.length + tagSize) throw new Error('incomplete');
+    if (size !== head.length + tagSize + length) throw new Error('incomplete');
     fs.readSync(input, head, 0, head.length, 0);
     if (head.subarray(0, 4).toString('latin1') !== (key ? 'CUS1' : 'CUR1')) throw new Error('unknown format');
     let d = null;
@@ -85,7 +86,7 @@ export function openFile(key, src, dst) {
       d = crypto.createDecipheriv('aes-256-gcm', bytes(key), head.subarray(4, 16));
       d.setAuthTag(tag);
     }
-    output = fs.openSync(dst, 'w');
+    output = fs.openSync(dst, 'w', 0o600);
     const buf = Buffer.allocUnsafe(CHUNK);
     const end = size - tagSize;
     for (let pos = head.length; pos < end;) {
