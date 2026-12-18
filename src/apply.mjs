@@ -27,8 +27,24 @@ function applyMarketplace(o) {
   const args = marketplaceSourceArgs(fromPortable(o.to.source));
   if (!args) throw new Error(t('tipo de fonte não suportado', 'unsupported source type'));
   // Also right for an update: adding a known name changes its source and keeps its
-  // plugins, while removing it first would uninstall them.
-  claude(['plugin', 'marketplace', 'add', ...args]);
+  // plugins, while removing it first would uninstall them. Claude Code refuses it while
+  // settings.json still declares the old source.
+  const declare = (source) => {
+    const settings = readJson(P.settings(), {});
+    const entry = settings.extraKnownMarketplaces?.[name];
+    if (!isPlainObject(entry)) return undefined;
+    const before = entry.source;
+    entry.source = source;
+    writeJson(P.settings(), settings);
+    return before;
+  };
+  const before = declare(fromPortable(o.to.source));
+  try {
+    claude(['plugin', 'marketplace', 'add', ...args]);
+  } catch (err) {
+    if (before) declare(before);
+    throw err;
+  }
 }
 
 function applyPlugin(o) {

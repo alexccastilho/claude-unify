@@ -29,7 +29,13 @@ if (a === 'plugin' && b === 'marketplace') {
     // Adding a known name again only changes its source.
     const [src, ref] = d.split('#');
     const name = path.basename(src).replace(/\.git$/, '');
-    m[name] = { source: { ...(src.includes('://') ? { source: 'git', url: src } : { source: 'github', repo: src }), ...(ref ? { ref } : {}) } };
+    const source = { ...(src.includes('://') ? { source: 'git', url: src } : { source: 'github', repo: src }), ...(ref ? { ref } : {}) };
+    const s = read(files.settings, {});
+    const declared = s.extraKnownMarketplaces?.[name]?.source;
+    if (declared && JSON.stringify(declared) !== JSON.stringify(source)) fail("its source doesn't match its extraKnownMarketplaces entry");
+    s.extraKnownMarketplaces = { ...s.extraKnownMarketplaces, [name]: { source } };
+    write(files.settings, s);
+    m[name] = { source };
   } else if (c === 'remove') {
     // Removing a marketplace uninstalls its plugins.
     delete m[d];
