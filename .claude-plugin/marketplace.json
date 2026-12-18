@@ -1,0 +1,12 @@
+{
+  "name": "claude-unify",
+  "description": "Keeps Claude Code the same on all your computers",
+  "owner": { "name": "claude-unify contributors" },
+  "plugins": [
+    {
+      "name": "unify",
+      "source": "./",
+      "description": "The same Claude Code on all your computers, through your own cloud folder."
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "claude-unify",
+  "version": "2.0.0",
+  "description": "Keeps Claude Code identical on all your computers through your own cloud folder (Google Drive, OneDrive, Dropbox or iCloud).",
+  "type": "module",
+  "private": true,
+  "bin": { "unify": "bin/unify.mjs" },
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "engines": { "node": ">=22" },
+  "license": "MIT"
+}

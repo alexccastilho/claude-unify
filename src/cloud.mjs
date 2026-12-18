@@ -1,0 +1,109 @@
+// The cloud folder is the only transport. Layout:
+//   <cloud>/ClaudeUnify/options.json            choices shared by all machines, written at the first setup
+//   <cloud>/ClaudeUnify/machines/<id>/...       written only by machine <id>, read by the others
+// One writer per file means the cloud app never sees two edits of the same file.
+import fs from 'node:fs';
+import path from 'node:path';
+import { keyCheck, keyMatches, openBuffer, sealBuffer } from './crypto.mjs';
+import { t } from './i18n.mjs';
+import { homeDir } from './paths.mjs';
+import { readJson } from './util.mjs';
+
+export const FOLDER = 'ClaudeUnify';
+const MY_DRIVE = ['My Drive', 'Meu Drive', 'Mi unidad', 'Mon Drive', 'Meine Ablage', 'Il mio Drive', 'O meu disco'];
+
+const isDir = (p) => {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
+const list = (p) => {
+  try {
+    return fs.readdirSync(p);
+  } catch {
+    return [];
+  }
+};
+
+export function detectCloudFolders({ home = homeDir(), platform = process.platform, env = process.env, drives } = {}) {
+  const found = [];
+  const add = (service, dir) => {
+    if (dir && isDir(dir) && !found.some((f) => path.resolve(f.path) === path.resolve(dir))) {
+      found.push({ service, path: path.resolve(dir), inUse: isDir(path.join(dir, FOLDER)) });
+    }
+  };
+  if (platform === 'win32') {
+    const letters = drives ?? [...'DEFGHIJKLMNOPQRSTUVWXYZ'].map((l) => `${l}:\\`);
+    for (const d of letters) for (const n of MY_DRIVE) add('Google Drive', path.join(d, n));
+    for (const k of ['OneDrive', 'OneDriveConsumer', 'OneDriveCommercial']) add('OneDrive', env[k]);
+    for (const base of [env.LOCALAPPDATA, env.APPDATA]) {
+      if (!base) continue;
+      try {
+        for (const v of Object.values(readJson(path.join(base, 'Dropbox', 'info.json'), {}))) add('Dropbox', v?.path);
+      } catch {
+        // unreadable Dropbox file: the folder can still be given by hand
+      }
+    }
+    add('iCloud', path.join(home, 'iCloudDrive'));
+  }
+  if (platform === 'darwin') {
+    const base = path.join(home, 'Library', 'CloudStorage');
+    for (const n of list(base)) {
+      if (n.startsWith('GoogleDrive-')) for (const d of MY_DRIVE) add('Google Drive', path.join(base, n, d));
+      else if (n.startsWith('OneDrive')) add('OneDrive', path.join(base, n));
+      else if (n.startsWith('Dropbox')) add('Dropbox', path.join(base, n));
+    }
+    add('iCloud', path.join(home, 'Library', 'Mobile Documents', 'com~apple~CloudDocs'));
+  }
+  for (const n of list(home)) {
+    if (MY_DRIVE.some((d) => n === d || n.startsWith(`${d} (`))) add('Google Drive', path.join(home, n));
+    else if (/^OneDrive( -|$)/.test(n)) add('OneDrive', path.join(home, n));
+    else if (/^Dropbox( \(|$)/.test(n)) add('Dropbox', path.join(home, n));
+  }
+  return found;
+}
+
+export const cloudDir = (root) => path.join(root, FOLDER);
+export const readOptions = (root) => readJson(path.join(cloudDir(root), 'options.json'), null);
+
+export function writeOptions(root, { secrets, key, salt }) {
+  const options = { v: 1, secrets, ...(key ? { password: { salt, check: keyCheck(key) } } : {}) };
+  fs.mkdirSync(cloudDir(root), { recursive: true });
+  fs.writeFileSync(path.join(cloudDir(root), 'options.json'), `${JSON.stringify(options, null, 2)}\n`, { flag: 'wx' });
+  return options;
+}
+
+export class CloudUnavailable extends Error {}
+
+export function openCloud(config) {
+  const options = config.previewOptions || readOptions(config.cloudRoot);
+  if (!options) {
+    throw new CloudUnavailable(t(`A pasta de nuvem não está acessível (${cloudDir(config.cloudRoot)}).`,
+      `The cloud folder is not reachable (${cloudDir(config.cloudRoot)}).`));
+  }
+  if (options.v !== 1) throw new Error(t('Outra máquina usa uma versão mais nova do claude-unify. Atualize o plugin aqui.', 'Another machine uses a newer claude-unify. Update the plugin here.'));
+  if (Boolean(options.password) !== Boolean(config.key) || (options.password && !config.previewOptions && !keyMatches(config.key, options.password.check))) {
+    throw new Error(t('A senha desta máquina não confere com a da pasta de nuvem. Rode o setup de novo.', 'The password on this machine does not match the cloud folder. Run setup again.'));
+  }
+  const machinesDir = path.join(cloudDir(config.cloudRoot), 'machines');
+  const others = list(machinesDir)
+    .filter((n) => n !== config.machine && /^[\w.-]+$/.test(n) && !/^\.+$/.test(n) && isDir(path.join(machinesDir, n)))
+    .map((n) => ({ machine: n, dir: path.join(machinesDir, n) }));
+  return { options, key: config.key || null, ownDir: path.join(machinesDir, config.machine), others };
+}
+
+// null when missing, still being uploaded, or written with another password.
+export function readSealedJson(key, file) {
+  try {
+    return JSON.parse(openBuffer(key, fs.readFileSync(file)).toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export function writeSealedJson(key, file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, sealBuffer(key, Buffer.from(JSON.stringify(data))));
+}

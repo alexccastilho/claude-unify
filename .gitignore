@@ -1,0 +1,8 @@
+node_modules/
+.remember/
+graphify-out/
+.claude/
+.superpowers/
+PROMPT-*.md
+*.log
+.env*

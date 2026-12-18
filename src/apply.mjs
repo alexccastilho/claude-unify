@@ -1,0 +1,143 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { marketplaceSourceArg, runClaude } from './claude-cli.mjs';
+import { t } from './i18n.mjs';
+import { kindOf, nameOf } from './merge.mjs';
+import { readPack } from './pack.mjs';
+import { P, claudeDir, claudeJsonPath, fromPortable, unifyDir } from './paths.mjs';
+import { fillSecrets } from './snapshot.mjs';
+import { copyEntry, isPlainObject, readJson, removeEntry, timestamp, writeJson } from './util.mjs';
+
+// The cloud app has not finished bringing the content: try again later, not a failure.
+export class Pending extends Error {}
+
+// Marketplaces before plugins when installing; the reverse when removing.
+const RANK = { marketplace: 0, plugin: 1, mcp: 2, settings: 3, file: 4 };
+const order = (o) => (o.op === 'remove' ? 20 - RANK[kindOf(o.id)] : RANK[kindOf(o.id)]);
+
+function claude(args) {
+  const r = runClaude(args);
+  if (!r.ok) throw new Error(r.err || `claude ${args.slice(0, 2).join(' ')}`);
+}
+
+function applyMarketplace(o) {
+  const name = nameOf(o.id);
+  const arg = o.op === 'remove' ? null : marketplaceSourceArg(fromPortable(o.to.source));
+  if (o.op !== 'remove' && (!arg || arg.startsWith('-'))) throw new Error(t('tipo de fonte não suportado', 'unsupported source type'));
+  if (o.op !== 'add') claude(['plugin', 'marketplace', 'remove', name]);
+  if (arg) claude(['plugin', 'marketplace', 'add', arg]);
+}
+
+function applyPlugin(o) {
+  const id = nameOf(o.id);
+  if (o.op === 'remove') return claude(['plugin', 'uninstall', id, '--scope', 'user']);
+  if (o.op === 'add') claude(['plugin', 'install', id, '--scope', 'user']);
+  const wasEnabled = o.op === 'add' ? true : o.from.enabled;
+  if (o.to.enabled !== wasEnabled) claude(['plugin', o.to.enabled ? 'enable' : 'disable', id, '--scope', 'user']);
+}
+
+function applyMcp(o) {
+  const name = nameOf(o.id);
+  const current = readJson(claudeJsonPath(), {}).mcpServers?.[name];
+  if (o.op !== 'add') claude(['mcp', 'remove', name, '-s', 'user']);
+  if (o.op !== 'remove') claude(['mcp', 'add-json', name, JSON.stringify(fillSecrets(fromPortable(o.to), current)), '-s', 'user']);
+}
+
+function setPath(obj, parts, value) {
+  let cur = obj;
+  for (const k of parts.slice(0, -1)) {
+    if (!isPlainObject(cur[k])) cur[k] = {};
+    cur = cur[k];
+  }
+  cur[parts.at(-1)] = value;
+}
+
+function deletePath(obj, parts) {
+  const chain = [obj];
+  for (const k of parts.slice(0, -1)) {
+    if (!isPlainObject(chain.at(-1)[k])) return;
+    chain.push(chain.at(-1)[k]);
+  }
+  delete chain.at(-1)[parts.at(-1)];
+  for (let i = chain.length - 1; i > 0 && Object.keys(chain[i]).length === 0; i--) delete chain[i - 1][parts[i - 1]];
+}
+
+function applySettings(ops) {
+  // Read again: the `claude plugin` commands above also change settings.json.
+  const settings = readJson(P.settings(), {});
+  for (const o of ops) {
+    if (o.op === 'remove') deletePath(settings, o.from.path);
+    else setPath(settings, o.to.path, fromPortable(o.to.value));
+  }
+  writeJson(P.settings(), settings);
+}
+
+function applyFile(o, { key, others }, backupDir) {
+  const rel = nameOf(o.id);
+  const local = path.join(claudeDir(), rel);
+  const tmp = path.join(unifyDir(), 'tmp', `${process.pid}`);
+  try {
+    if (o.op !== 'remove') {
+      const ready = others.some((other) => {
+        fs.rmSync(tmp, { recursive: true, force: true });
+        try {
+          readPack(key, path.join(other.dir, 'files', `${o.to.hash}.pack`), tmp, o.to);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      if (!ready) throw new Pending(t('conteúdo ainda chegando pela nuvem', 'content still arriving from the cloud'));
+    }
+    if (fs.existsSync(local)) copyEntry(local, path.join(backupDir, rel));
+    if (o.op === 'remove') removeEntry(local);
+    else copyEntry(tmp, local);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+function backupConfig(backupDir) {
+  for (const file of [P.settings(), claudeJsonPath(), P.installedPlugins(), P.knownMarketplaces()]) {
+    if (!fs.existsSync(file)) continue;
+    fs.mkdirSync(path.join(backupDir, 'config'), { recursive: true });
+    fs.copyFileSync(file, path.join(backupDir, 'config', path.basename(file)));
+  }
+}
+
+// Failures do not stop the other items.
+export function applyLocal(ops, cloud) {
+  const done = [];
+  const failed = [];
+  const backupDir = path.join(P.backups(), timestamp());
+  const sorted = [...ops].sort((a, b) => order(a) - order(b));
+  if (sorted.some((o) => kindOf(o.id) !== 'file')) backupConfig(backupDir);
+  const settingsOps = sorted.filter((o) => kindOf(o.id) === 'settings');
+  const run = { marketplace: applyMarketplace, plugin: applyPlugin, mcp: applyMcp, file: (o) => applyFile(o, cloud, backupDir), settings: () => applySettings(settingsOps) };
+  for (const o of sorted) {
+    const kind = kindOf(o.id);
+    if (kind === 'settings' && o !== settingsOps[0]) continue;
+    const group = kind === 'settings' ? settingsOps : [o];
+    try {
+      run[kind](o);
+      done.push(...group);
+    } catch (err) {
+      failed.push(...group.map((g) => ({ ...g, error: err.message, pending: err instanceof Pending })));
+    }
+  }
+  return { done, failed };
+}
+
+export function pruneBackups(maxAgeDays = 30) {
+  const limit = Date.now() - maxAgeDays * 86400000;
+  let names = [];
+  try {
+    names = fs.readdirSync(P.backups());
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const p = path.join(P.backups(), name);
+    if (fs.statSync(p).mtimeMs < limit) fs.rmSync(p, { recursive: true, force: true });
+  }
+}
