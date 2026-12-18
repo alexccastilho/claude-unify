@@ -278,8 +278,8 @@ test('local files stay readable only by their owner', { skip: process.platform =
   b.run('pause');
   b.run('exclude', 'mcp:srv');
   const mode = (f) => fs.statSync(f).mode & 0o777;
-  assert.equal(mode(b.unify('config.json')), 0o600);
-  assert.equal(mode(b.json), 0o600);
+  // ~/.claude.json is left out: only Claude Code itself writes it.
+  for (const f of [b.unify('config.json'), b.unify('sync-base.json'), b.c('settings.json')]) assert.equal(mode(f), 0o600, f);
   assert.equal(mode(b.unify()), 0o700);
 });
 
