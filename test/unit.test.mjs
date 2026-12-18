@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
+import { marketplaceSourceArgs } from '../src/claude-cli.mjs';
 import { detectCloudFolders } from '../src/cloud.mjs';
 import { deriveKey, newSalt, openBuffer, openFile, sealBuffer, sealFile } from '../src/crypto.mjs';
 import { diff, makeExcluder, merge3 } from '../src/merge.mjs';
@@ -34,7 +35,15 @@ test('diff, exclusions and settings leaves', () => {
   const ex = makeExcluder(['mcp:secret', 'settings.autoMode*']);
   assert.ok(ex('mcp:secret') && ex('settings.autoMode.environment') && !ex('mcp:other'));
   assert.deepEqual(flattenSettings({ theme: 'dark', enabledPlugins: { x: true }, permissions: { allow: ['a'] }, empty: {} }),
-    [[['theme'], 'dark'], [['permissions', 'allow'], ['a']], [['empty'], {}]]);
+    [[['theme'], 'dark'], [['permissions', 'allow'], ['a']]]);
+});
+
+test('a marketplace source keeps its version, and what cannot be expressed is refused', () => {
+  assert.deepEqual(marketplaceSourceArgs({ source: 'github', repo: 'o/r', ref: 'v1' }), ['o/r#v1']);
+  assert.deepEqual(marketplaceSourceArgs({ source: 'git', url: 'https://x/y.git', sparsePaths: ['a', 'b'] }), ['https://x/y.git', '--sparse', 'a', 'b']);
+  for (const bad of [{ source: 'github', repo: 'o/r', path: 'other.json' }, { source: 'github', repo: '--x' }, { source: 'git', url: 'u', sparsePaths: ['--x'] }, { source: 'npm' }, null]) {
+    assert.equal(marketplaceSourceArgs(bad), null);
+  }
 });
 
 test('version order is total', () => {

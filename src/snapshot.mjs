@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { safeRelative } from './pack.mjs';
 import { P, claudeDir, claudeJsonPath, toPortable } from './paths.mjs';
-import { entryHash, isPlainObject, isTooLarge, readJson } from './util.mjs';
+import { entryHash, isPlainObject, isTooLarge, listFiles, readJson } from './util.mjs';
 
 // settings.json keys handled by the plugin: and marketplace: items.
 const MANAGED_SETTINGS = new Set(['enabledPlugins', 'extraKnownMarketplaces']);
@@ -19,7 +19,8 @@ export function flattenSettings(obj, prefix = []) {
   for (const [k, v] of Object.entries(obj || {})) {
     if (prefix.length === 0 && MANAGED_SETTINGS.has(k)) continue;
     const p = [...prefix, k];
-    if (isPlainObject(v) && Object.keys(v).length > 0) out.push(...flattenSettings(v, p));
+    // An empty object says nothing, and as an item it would clash with its first key.
+    if (isPlainObject(v)) out.push(...flattenSettings(v, p));
     else out.push([p, v]);
   }
   return out;
@@ -53,7 +54,7 @@ export function isValidItem(id, value) {
     if (value === undefined) return true;
     return Array.isArray(value?.path) && value.path.length > 0 && value.path.every((p) => typeof p === 'string') &&
       !value.path.some((p) => ['__proto__', 'constructor', 'prototype'].includes(p)) &&
-      !MANAGED_SETTINGS.has(value.path[0]) && settingId(value.path) === id;
+      !MANAGED_SETTINGS.has(value.path[0]) && settingId(value.path) === id && value.value !== undefined && !isPlainObject(value.value);
   }
   const i = id.indexOf(':');
   const kind = id.slice(0, i);
@@ -68,8 +69,8 @@ export function isValidItem(id, value) {
   return ['plugin', 'marketplace', 'mcp'].includes(kind) && NAME_OK.test(name);
 }
 
-// `onLarge` is told about files and folders over the size limit, which stay out.
-export function snapshotLocal({ secrets = true, onLarge } = {}) {
+// `onSkip` is told about files and folders that cannot be synced now, and why.
+export function snapshotLocal({ secrets = true, onSkip = () => {} } = {}) {
   const items = new Map();
   const settings = readJson(P.settings(), {});
   for (const [name, mk] of Object.entries(readJson(P.knownMarketplaces(), {}))) {
@@ -88,9 +89,16 @@ export function snapshotLocal({ secrets = true, onLarge } = {}) {
   }
   const root = claudeDir();
   const addFile = (rel) => {
-    if (isTooLarge(path.join(root, rel))) return onLarge?.(`file:${rel}`);
-    const h = entryHash(path.join(root, rel));
-    if (h) items.set(`file:${rel}`, h);
+    const p = path.join(root, rel);
+    const id = `file:${rel}`;
+    try {
+      if (isTooLarge(p)) return onSkip(id, 'large');
+      if (fs.existsSync(p) && fs.statSync(p).isDirectory() && !listFiles(p).every(safeRelative)) return onSkip(id, 'name');
+      const h = entryHash(p);
+      if (h) items.set(id, h);
+    } catch {
+      onSkip(id, 'unreadable'); // in use or changing right now
+    }
   };
   ROOT_FILES.forEach(addFile);
   for (const dir of ENTRY_DIRS) {

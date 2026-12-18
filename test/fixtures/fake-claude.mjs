@@ -3,12 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const home = process.env.CLAUDE_UNIFY_HOME;
-const dir = path.join(home, '.claude');
+const dir = process.env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
 const files = {
   settings: path.join(dir, 'settings.json'),
   installed: path.join(dir, 'plugins', 'installed_plugins.json'),
   markets: path.join(dir, 'plugins', 'known_marketplaces.json'),
-  claudeJson: path.join(home, '.claude.json'),
+  claudeJson: path.join(process.env.CLAUDE_CONFIG_DIR || home, '.claude.json'),
 };
 const read = (f, d) => (fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : d);
 const write = (f, v) => {
@@ -26,9 +26,17 @@ const fail = (msg) => {
 if (a === 'plugin' && b === 'marketplace') {
   const m = read(files.markets, {});
   if (c === 'add') {
-    const name = path.basename(d).replace(/\.git$/, '');
-    m[name] = { source: d.includes('://') ? { source: 'git', url: d } : { source: 'github', repo: d } };
-  } else if (c === 'remove') delete m[d];
+    // Adding a known name again only changes its source.
+    const [src, ref] = d.split('#');
+    const name = path.basename(src).replace(/\.git$/, '');
+    m[name] = { source: { ...(src.includes('://') ? { source: 'git', url: src } : { source: 'github', repo: src }), ...(ref ? { ref } : {}) } };
+  } else if (c === 'remove') {
+    // Removing a marketplace uninstalls its plugins.
+    delete m[d];
+    const inst = read(files.installed, { version: 2, plugins: {} });
+    for (const id of Object.keys(inst.plugins)) if (id.endsWith(`@${d}`)) delete inst.plugins[id];
+    write(files.installed, inst);
+  }
   write(files.markets, m);
 } else if (a === 'plugin') {
   const inst = read(files.installed, { version: 2, plugins: {} });
@@ -48,6 +56,7 @@ if (a === 'plugin' && b === 'marketplace') {
 } else if (a === 'mcp') {
   const j = read(files.claudeJson, {});
   j.mcpServers ||= {};
+  if (b === 'add-json' && d.includes('simulated-broken')) fail('simulated failure');
   if (b === 'add-json') j.mcpServers[c] = JSON.parse(d);
   else if (b === 'remove') delete j.mcpServers[c];
   write(files.claudeJson, j);

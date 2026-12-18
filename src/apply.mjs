@@ -1,19 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { marketplaceSourceArg, runClaude } from './claude-cli.mjs';
+import { marketplaceSourceArgs, runClaude } from './claude-cli.mjs';
 import { t } from './i18n.mjs';
 import { kindOf, nameOf } from './merge.mjs';
 import { readPack } from './pack.mjs';
 import { P, claudeDir, claudeJsonPath, fromPortable, unifyDir } from './paths.mjs';
 import { fillSecrets } from './snapshot.mjs';
-import { copyEntry, isPlainObject, moveEntry, readJson, timestamp, writeJson } from './util.mjs';
+import { copyEntry, isPlainObject, moveEntry, readJson, removeEntry, timestamp, writeJson } from './util.mjs';
 
 // The cloud app has not finished bringing the content: try again later, not a failure.
 export class Pending extends Error {}
 
-// Marketplaces before plugins when installing; the reverse when removing.
+// Marketplaces before plugins when installing; the reverse when removing. Files are
+// removed before others arrive, because two names can be the same file on this disk.
 const RANK = { marketplace: 0, plugin: 1, mcp: 2, settings: 3, file: 4 };
-const order = (o) => (o.op === 'remove' ? 20 - RANK[kindOf(o.id)] : RANK[kindOf(o.id)]);
+const order = (o) => (o.op !== 'remove' ? RANK[kindOf(o.id)] : kindOf(o.id) === 'file' ? 3.5 : 20 - RANK[kindOf(o.id)]);
 
 function claude(args) {
   const r = runClaude(args);
@@ -22,10 +23,12 @@ function claude(args) {
 
 function applyMarketplace(o) {
   const name = nameOf(o.id);
-  const arg = o.op === 'remove' ? null : marketplaceSourceArg(fromPortable(o.to.source));
-  if (o.op !== 'remove' && (!arg || arg.startsWith('-'))) throw new Error(t('tipo de fonte não suportado', 'unsupported source type'));
-  if (o.op !== 'add') claude(['plugin', 'marketplace', 'remove', name]);
-  if (arg) claude(['plugin', 'marketplace', 'add', arg]);
+  if (o.op === 'remove') return claude(['plugin', 'marketplace', 'remove', name]);
+  const args = marketplaceSourceArgs(fromPortable(o.to.source));
+  if (!args) throw new Error(t('tipo de fonte não suportado', 'unsupported source type'));
+  // Also right for an update: adding a known name changes its source and keeps its
+  // plugins, while removing it first would uninstall them.
+  claude(['plugin', 'marketplace', 'add', ...args]);
 }
 
 function applyPlugin(o) {
@@ -40,7 +43,14 @@ function applyMcp(o) {
   const name = nameOf(o.id);
   const current = readJson(claudeJsonPath(), {}).mcpServers?.[name];
   if (o.op !== 'add') claude(['mcp', 'remove', name, '-s', 'user']);
-  if (o.op !== 'remove') claude(['mcp', 'add-json', name, JSON.stringify(fillSecrets(fromPortable(o.to), current)), '-s', 'user']);
+  if (o.op === 'remove') return;
+  const add = (cfg) => claude(['mcp', 'add-json', name, JSON.stringify(cfg), '-s', 'user']);
+  try {
+    add(fillSecrets(fromPortable(o.to), current));
+  } catch (err) {
+    if (current) add(current); // without this, the next sync would read it as removed here
+    throw err;
+  }
 }
 
 function setPath(obj, parts, value) {
@@ -65,10 +75,9 @@ function deletePath(obj, parts) {
 function applySettings(ops) {
   // Read again: the `claude plugin` commands above also change settings.json.
   const settings = readJson(P.settings(), {});
-  for (const o of ops) {
-    if (o.op === 'remove') deletePath(settings, o.from.path);
-    else setPath(settings, o.to.path, fromPortable(o.to.value));
-  }
+  // Removals first: a value can give place to an object with the same name.
+  for (const o of ops) if (o.op === 'remove') deletePath(settings, o.from.path);
+  for (const o of ops) if (o.op !== 'remove') setPath(settings, o.to.path, fromPortable(o.to.value));
   writeJson(P.settings(), settings);
 }
 
@@ -91,8 +100,20 @@ function applyFile(o, { key, others }, backupDir) {
     }
     const backup = path.join(backupDir, rel);
     if (o.op === 'remove') return moveEntry(local, backup);
-    if (fs.existsSync(local)) copyEntry(local, backup);
-    copyEntry(tmp, local);
+    const existed = fs.existsSync(local);
+    if (existed) copyEntry(local, backup);
+    try {
+      copyEntry(tmp, local);
+    } catch (err) {
+      // Half an update would be sent to the others as an edit made here.
+      try {
+        if (existed) copyEntry(backup, local);
+        else removeEntry(local);
+      } catch {
+        // the same file is still in use
+      }
+      throw err;
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

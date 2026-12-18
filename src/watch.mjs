@@ -20,7 +20,7 @@ const HEARTBEAT_MAX_AGE = 60 * 1000;
 export function recordError(err) {
   log(`error: ${err.message}`);
   const prev = readJson(P.lastError(), null);
-  writeJson(P.lastError(), { since: prev?.since || new Date().toISOString(), message: err.message });
+  writeJson(P.lastError(), { since: prev?.since || new Date().toISOString(), message: err.message, area: err.area || 'config' });
 }
 
 export function watcherPid() {
@@ -82,7 +82,8 @@ export function runWatcher() {
   let retrySessions = null;
   const runSessions = guarded(() => {
     clearTimeout(retrySessions);
-    if (syncSessions().pending) retrySessions = setTimeout(runSessions, RETRY_DELAY);
+    const r = syncSessions();
+    if (r.pending || r.skipped) retrySessions = setTimeout(runSessions, RETRY_DELAY);
   });
   const runConfig = guarded(() => {
     clearTimeout(retryConfig);

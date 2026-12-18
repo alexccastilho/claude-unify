@@ -48,17 +48,14 @@ export function runClaude(args) {
   return { ok: !r.error && r.status === 0, err: (r.error?.message || r.stderr || r.stdout || '').trim() };
 }
 
-export function marketplaceSourceArg(source) {
-  switch (source?.source) {
-    case 'github':
-      return source.repo;
-    case 'git':
-    case 'url':
-      return source.url;
-    case 'directory':
-    case 'file':
-      return source.path;
-    default:
-      return null;
-  }
+// Arguments of `claude plugin marketplace add`. null when the source cannot be fully
+// expressed: adding it without a part would change what the user chose.
+export function marketplaceSourceArgs(source) {
+  if (!source || source.path && source.source !== 'directory' && source.source !== 'file') return null;
+  const place = { github: source.repo, git: source.url, url: source.url, directory: source.path, file: source.path }[source.source];
+  const sparse = source.sparsePaths || [];
+  const parts = [place, ...(Array.isArray(sparse) ? sparse : [null])];
+  if (source.ref) parts.push(source.ref);
+  if (!parts.every((p) => typeof p === 'string' && p && !p.startsWith('-'))) return null;
+  return [source.ref ? `${place}#${source.ref}` : place, ...(sparse.length ? ['--sparse', ...sparse] : [])];
 }

@@ -27,7 +27,17 @@ export function readJson(file, fallback) {
   }
 }
 
-export function writeJson(file, data) {
+// A linked settings file (dotfiles) is written where it really is.
+export function realFile(file) {
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    return file;
+  }
+}
+
+export function writeJson(target, data) {
+  const file = realFile(target);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   // Owner only: these files can hold keys and MCP passwords.
@@ -129,6 +139,13 @@ export function removeEntry(p) {
   fs.rmSync(p, { recursive: true, force: true });
 }
 
+// Windows has no executable bit, so a script that had it here keeps it.
+function copyFile(src, dst) {
+  const wasExec = ((lstat(dst)?.mode || 0) & 0o111) !== 0 && process.platform !== 'win32';
+  fs.copyFileSync(src, dst);
+  if (wasExec) fs.chmodSync(dst, fs.statSync(dst).mode | 0o111);
+}
+
 function copyFiles(src, dst) {
   for (const rel of listFiles(src)) {
     const parts = rel.split('/');
@@ -141,7 +158,7 @@ function copyFiles(src, dst) {
     });
     const target = path.join(dst, ...parts);
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.copyFileSync(path.join(src, rel), target);
+    copyFile(path.join(src, rel), target);
   }
 }
 
@@ -150,9 +167,10 @@ function copyFiles(src, dst) {
 // for instance) is updated where it really is, and the link is kept.
 export function copyEntry(src, dst) {
   if (!fs.statSync(src).isDirectory()) {
-    if (lstat(dst)) removeEntry(dst);
-    fs.mkdirSync(path.dirname(dst), { recursive: true });
-    fs.copyFileSync(src, dst);
+    const target = realFile(dst);
+    if (lstat(target) && !lstat(target).isFile()) removeEntry(target);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    copyFile(src, target);
     return;
   }
   let real = null;
@@ -191,10 +209,13 @@ export function moveEntry(src, backup) {
   fs.mkdirSync(path.dirname(backup), { recursive: true });
   try {
     fs.renameSync(src, backup);
-  } catch {
-    // Another disk, or a file in use.
-    fs.cpSync(src, backup, { recursive: true, verbatimSymlinks: true });
-    removeEntry(src);
+  } catch (err) {
+    // With a file in use nothing is touched: half a folder would look like an edit.
+    if (err.code !== 'EXDEV') throw err;
+    const aside = path.join(path.dirname(src), `.${path.basename(src)}.unify-old`);
+    fs.renameSync(src, aside);
+    fs.cpSync(aside, backup, { recursive: true, verbatimSymlinks: true });
+    removeEntry(aside);
   }
 }
 

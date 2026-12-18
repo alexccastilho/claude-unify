@@ -153,7 +153,7 @@ test('a skill over the limit stays out, with a notice, and is not removed elsewh
   const { a, b } = pair();
   fs.writeFileSync(a.c('skills', 's1', 'big.bin'), Buffer.alloc(65 * 1024 * 1024));
   write(a.c('agents', 'x.md'), 'x\n');
-  assert.match(a.run('sync'), /Too large to sync[^]*skills\/s1/);
+  assert.match(a.run('sync'), /Not synced for now[^]*skills\/s1: too large/);
   b.run('sync');
   assert.ok(fs.existsSync(b.c('skills', 's1', 'SKILL.md')));
   assert.ok(fs.existsSync(b.c('agents', 'x.md')));

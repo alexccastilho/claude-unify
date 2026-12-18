@@ -10,7 +10,7 @@ import { projectKey, slugify, syncSessions } from '../src/sessions.mjs';
 const DAY = 24 * 60 * 60 * 1000;
 
 function world() {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'unify-sess-'));
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'unify-sess-')));
   const real = path.join(tmp, 'cloud-real');
   fs.mkdirSync(real);
   writeOptions(real, { secrets: true });
@@ -238,4 +238,54 @@ test('a new machine receives what had already been delivered to the others', () 
   for (const m of [c, a, c]) m.run();
   assert.ok(c.has('s.jsonl'));
   assert.ok(readSealedJson(null, path.join(own('carla'), 'sessions.bin')).files);
+});
+
+test('text typed here while a long pass is running is kept', () => {
+  const { a, b, own } = two();
+  a.put('s.jsonl', '{"n":1}\n');
+  a.run();
+  b.run();
+  fs.appendFileSync(a.file('s.jsonl'), '{"n":2}\n');
+  a.run();
+  const real = fs.openSync;
+  const blobs = path.join(own('anna'), 'blobs');
+  // Simulates Claude Code writing at the moment the content is fetched.
+  fs.openSync = (f, ...rest) => {
+    if (String(f).includes('blobs') && fs.existsSync(blobs) && !b.typed) {
+      b.typed = true;
+      fs.appendFileSync(b.file('s.jsonl'), '{"mine":1}\n');
+    }
+    return real(f, ...rest);
+  };
+  try {
+    assert.equal(b.run().pending, 1);
+  } finally {
+    fs.openSync = real;
+  }
+  assert.ok(b.typed);
+  assert.match(b.read('s.jsonl'), /mine/);
+});
+
+test('a machine that was off accepts the deletion of a file that changed meanwhile', () => {
+  const { a, b, machine } = two();
+  const c = machine('carla');
+  a.put('memory/note.md', 'v1\n', { at: Date.now() - 90000 });
+  for (const m of [a, b, c, a]) m.run();
+  a.put('memory/note.md', 'v2\n', { at: Date.now() - 60000 });
+  for (const m of [a, b, a]) m.run();
+  fs.rmSync(a.file('memory/note.md'));
+  for (const m of [a, b, c, a, b]) m.run();
+  for (const m of [a, b, c]) assert.ok(!m.has('memory/note.md'), m.name);
+});
+
+test('a memory file put back with its old date stays', () => {
+  const { a, b } = two();
+  const at = Date.now() - 60000;
+  a.put('memory/note.md', 'v1\n', { at });
+  for (const m of [a, b, a]) m.run();
+  fs.rmSync(a.file('memory/note.md'));
+  for (const m of [a, b, a]) m.run();
+  a.put('memory/note.md', 'v1\n', { at });
+  for (const m of [a, b, a, b]) m.run();
+  for (const m of [a, b]) assert.equal(m.read('memory/note.md'), 'v1\n');
 });

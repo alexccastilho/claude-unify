@@ -7,11 +7,16 @@ import { openBuffer, sealBuffer } from './crypto.mjs';
 import { MAX_ENTRY_BYTES, MAX_ENTRY_FILES, entryHash, listFiles } from './util.mjs';
 
 export const MAX_PACKED = 2 * MAX_ENTRY_BYTES; // base64 and names included
-const SEGMENT_OK = /^[^\\/:*?"<>|\x00-\x1f]+$/;
+// Names accepted by every system.
+const SEGMENT_OK = /^(?!(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$))[^\\/:*?"<>|\x00-\x1f]*[^\\/:*?"<>|\x00-\x1f. ]$/i;
 export const safeRelative = (rel) =>
-  typeof rel === 'string' && rel.split('/').every((s) => SEGMENT_OK.test(s) && s !== '.' && s !== '..');
+  typeof rel === 'string' && rel.split('/').every((s) => SEGMENT_OK.test(s));
 
-const readOne = (p) => ({ data: fs.readFileSync(p).toString('base64'), exec: (fs.statSync(p).mode & 0o100) !== 0 });
+function readOne(p) {
+  const data = fs.readFileSync(p);
+  const exec = process.platform === 'win32' ? data.subarray(0, 2).toString() === '#!' : (fs.statSync(p).mode & 0o100) !== 0;
+  return { data: data.toString('base64'), exec };
+}
 
 export function writePack(key, src, dst) {
   const isDir = fs.statSync(src).isDirectory();

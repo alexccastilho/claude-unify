@@ -21,6 +21,9 @@ export const P = {
   sessionsIndex: own('sessions-state.json'),
   sessionsLast: own('sessions-last.json'),
   sessionsLock: own('sessions.lock'),
+  // Marks of what this computer last wrote in the cloud.
+  configMark: own('mark-config.json'),
+  sessionsMark: own('mark-sessions.json'),
   watchPid: own('watch.pid'),
   tip: own('tip-shown'),
   projects: claude('projects'),

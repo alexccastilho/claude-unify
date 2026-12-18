@@ -2,12 +2,13 @@
 //   <cloud>/ClaudeUnify/options.json            choices shared by all machines, written at the first setup
 //   <cloud>/ClaudeUnify/machines/<id>/...       written only by machine <id>, read by the others
 // One writer per file means the cloud app never sees two edits of the same file.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { keyCheck, keyMatches, openBuffer, sealBuffer } from './crypto.mjs';
 import { t } from './i18n.mjs';
 import { homeDir } from './paths.mjs';
-import { readJson } from './util.mjs';
+import { readJson, writeJson } from './util.mjs';
 
 export const FOLDER = 'ClaudeUnify';
 const MY_DRIVE = ['My Drive', 'Meu Drive', 'Mi unidad', 'Mon Drive', 'Meine Ablage', 'Il mio Drive', 'O meu disco'];
@@ -143,6 +144,23 @@ export function writeSealedJson(key, file, data) {
   if (isLink(file)) fs.unlinkSync(file);
   fs.writeFileSync(file, sealBuffer(key, Buffer.from(JSON.stringify(data))));
 }
+
+// A computer copied from another (cloned disk, migration) starts with the same machine
+// id. Each list carries a mark; one this computer did not write gives the copy away.
+export function writeOwn(key, file, data, markFile) {
+  const previous = readSealedJson(key, file)?.mark;
+  const mark = crypto.randomUUID();
+  writeJson(markFile, { marks: [previous, mark].filter(Boolean) });
+  writeSealedJson(key, file, { ...data, mark });
+}
+
+export function writtenByCopy(key, file, markFile) {
+  const mark = readSealedJson(key, file)?.mark;
+  const known = readJson(markFile, null)?.marks;
+  return Boolean(mark && known && !known.includes(mark));
+}
+
+export const newMachineId = (label) => `${label}-${crypto.randomBytes(2).toString('hex')}`;
 
 export function pruneCloudDir(dir, wanted) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

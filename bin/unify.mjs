@@ -1,17 +1,16 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { CloudUnavailable, cloudDir, detectCloudFolders, publishedState, readOptions, writeOptions } from '../src/cloud.mjs';
+import { CloudUnavailable, cloudDir, detectCloudFolders, newMachineId, publishedState, readOptions, writeOptions } from '../src/cloud.mjs';
 import { deriveKey, keyCheck, keyMatches, newSalt } from '../src/crypto.mjs';
 import { currentLang, setLang, t } from '../src/i18n.mjs';
 import { appOutdated, appScript, installApp, installSchedule, removeLegacyInstall, uninstallSchedule } from '../src/install.mjs';
 import { P, setCloudRoot, unifyDir } from '../src/paths.mjs';
 import { missingPrograms } from '../src/programs.mjs';
-import { keepDays, syncSessions } from '../src/sessions.mjs';
+import { keepDays, realRoot, syncSessions } from '../src/sessions.mjs';
 import { describeOp, loadConfig, log, sync } from '../src/sync.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 import { ensureWatcher, recordError, runWatcher, stopWatcher, watcherPid } from '../src/watch.mjs';
@@ -91,7 +90,7 @@ function section(title, list, max = 40) {
 
 function printConfig(r) {
   if (r.skipped) return console.log(r.skipped);
-  printLarge(r);
+  printHeld(r);
   const inSync = () => console.log(t('Configuração: tudo sincronizado.', 'Configuration: everything in sync.'));
   if (r.dryRun) {
     section(t('Mudaria nesta máquina:', 'Would change on this machine:'), r.localOps.map(describeOp));
@@ -109,8 +108,13 @@ function printConfig(r) {
     r.conflicts.map((c) => `${c.id}: ${c.winner === 'local' ? t('fica o desta máquina', 'this machine wins') : t('fica o da nuvem', 'the cloud wins')}`));
 }
 
-function printLarge(r) {
-  section(t('Grande demais para sincronizar (limite de 64 MB ou 10 mil arquivos):', 'Too large to sync (limit of 64 MB or 10 thousand files):'), r.large || []);
+function printHeld(r) {
+  const why = {
+    large: t('grande demais (limite de 64 MB ou 10 mil arquivos)', 'too large (limit of 64 MB or 10 thousand files)'),
+    name: t('tem arquivo com nome que nem todo sistema aceita', 'has a file name that not every system accepts'),
+    unreadable: t('não foi possível ler agora', 'could not be read now'),
+  };
+  section(t('Fora da sincronização por enquanto:', 'Not synced for now:'), (r.held || []).map(([id, reason]) => `${id}: ${why[reason]}`));
 }
 
 function printSessions(r) {
@@ -173,14 +177,24 @@ function integerArg(args, name, min) {
   return n;
 }
 
+// The first sync has to happen: waits for another one that is ending.
+function whenFree(fn) {
+  for (let i = 0; i < 60; i++) {
+    const r = fn();
+    if (!r.skipped) return r;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+  }
+  throw new Error(t('Outra sincronização está demorando. Tente de novo em alguns minutos.', 'Another sync is taking long. Try again in a few minutes.'));
+}
+
 async function cmdSetup(args) {
   const prev = readJson(P.config(), null);
   const old = prev?.version === 2 ? prev : {};
   setLang(args.lang || old.lang);
   const folder = args.folder || old.cloudRoot;
   if (!folder) throw new Error(t('Informe a pasta de nuvem com --folder. Rode `unify detect` para ver as opções.', 'Give the cloud folder with --folder. Run `unify detect` to see the options.'));
-  const cloudRoot = path.resolve(folder);
-  if (!fs.existsSync(cloudRoot)) throw new Error(t(`A pasta não existe: ${cloudRoot}`, `The folder does not exist: ${cloudRoot}`));
+  if (!fs.existsSync(folder)) throw new Error(t(`A pasta não existe: ${folder}`, `The folder does not exist: ${folder}`));
+  const cloudRoot = realRoot(folder);
 
   const without = args.without === undefined ? null : args.without.split(',').map((s) => s.trim()).filter(Boolean);
   for (const c of without || []) if (!Object.hasOwn(CATEGORIES, c)) throw new Error(t(`Categoria desconhecida: ${c}`, `Unknown category: ${c}`));
@@ -188,7 +202,7 @@ async function cmdSetup(args) {
   for (const r of args.root) {
     const m = /^([A-Za-z0-9_]+)=(.+)$/.exec(r);
     if (!m) throw new Error(t('Use --root nome=pasta.', 'Use --root name=folder.'));
-    roots[m[1]] = path.resolve(m[2]);
+    roots[m[1]] = realRoot(m[2]);
   }
   const days = integerArg(args, 'keep-days', 1);
   const minutes = integerArg(args, 'schedule', 1) || 5;
@@ -212,14 +226,16 @@ async function cmdSetup(args) {
   const { key, salt } = await passwordFor(options, args.password && first);
 
   const label = (args.name || os.hostname()).replace(/[^\w-]/g, '-').slice(0, 40) || 'machine';
-  const sameGroup = old.cloudRoot === cloudRoot && !first;
+  const claudeDir = process.env.CLAUDE_CONFIG_DIR ? path.resolve(process.env.CLAUDE_CONFIG_DIR) : null;
+  const sameGroup = old.cloudRoot === cloudRoot && (old.claudeDir ?? null) === claudeDir && !first;
   // The suffix keeps two computers with the same name apart.
-  const machine = sameGroup && !args.name ? old.machine : `${label}-${crypto.randomBytes(2).toString('hex')}`;
+  const machine = sameGroup && !args.name ? old.machine : newMachineId(label);
   const all = Object.values(CATEGORIES).flat();
   const config = {
     version: 2,
     machine,
     cloudRoot,
+    claudeDir,
     lang: currentLang(),
     secrets: first ? !args['no-secrets'] : options.secrets === true && !(sameGroup && old.secrets === false),
     roots,
@@ -251,16 +267,16 @@ async function cmdSetup(args) {
   removeLegacyInstall();
   if (machine !== old.machine) {
     // A new member of the group starts from zero, joining both sides.
-    for (const f of [P.base(), P.sessionsIndex(), P.sessionsLast(), P.lastError()]) fs.rmSync(f, { force: true });
+    for (const f of [P.base(), P.sessionsIndex(), P.sessionsLast(), P.lastError(), P.configMark(), P.sessionsMark()]) fs.rmSync(f, { force: true });
   }
   writeJson(P.config(), config);
   installApp();
-  printConfig(sync());
+  printConfig(whenFree(() => sync()));
   if (days) {
     writeJson(P.settings(), { ...readJson(P.settings(), {}), cleanupPeriodDays: days });
-    sync();
+    whenFree(() => sync());
   }
-  printSessions(syncSessions());
+  printSessions(whenFree(() => syncSessions()));
   if (!args['no-schedule']) {
     const r = installSchedule(minutes);
     if (!r.ok) console.log(t(`A tarefa agendada não foi criada: ${r.err}`, `The scheduled task was not created: ${r.err}`));
@@ -317,6 +333,10 @@ function hookStart() {
     process.stdout.write(JSON.stringify({ systemMessage: t('claude-unify instalado. Rode /unify:setup para escolher a pasta de nuvem.', 'claude-unify installed. Run /unify:setup to choose the cloud folder.') }));
     return;
   }
+  // A second Claude Code profile on this computer is not the one being synced.
+  const { claudeDir } = readJson(P.config(), {});
+  const current = process.env.CLAUDE_CONFIG_DIR ? path.resolve(process.env.CLAUDE_CONFIG_DIR) : null;
+  if (claudeDir !== undefined && claudeDir !== current) return;
   if (loadConfig().paused) return;
   const messages = [];
   const last = readJson(P.lastRun(), null);
@@ -372,7 +392,7 @@ async function main() {
     case 'sync': {
       const dryRun = args['dry-run'] === true;
       const r = sync({ confirmRemovals: args['confirm-removals'] === true, dryRun });
-      const s = syncSessions({ dryRun });
+      const s = syncSessions({ dryRun, confirmRemovals: args['confirm-removals'] === true });
       if (args.quiet) return;
       printConfig(r);
       return printSessions(s);

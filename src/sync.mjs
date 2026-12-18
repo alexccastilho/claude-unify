@@ -3,11 +3,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { applyLocal, pruneBackups } from './apply.mjs';
-import { openCloud, pruneCloudDir, readSealedJson, writeSealedJson } from './cloud.mjs';
+import { newMachineId, openCloud, pruneCloudDir, readSealedJson, writeOwn, writtenByCopy } from './cloud.mjs';
 import { setLang, t } from './i18n.mjs';
 import { diff, filterMap, kindOf, makeExcluder, merge3, nameOf } from './merge.mjs';
 import { writePack } from './pack.mjs';
-import { P, claudeDir, setCloudRoot } from './paths.mjs';
+import { P, claudeDir, fromPortable, setCloudRoot } from './paths.mjs';
 import { isValidItem, maskSecrets, snapshotLocal } from './snapshot.mjs';
 import { entryHash, equal, readJson, writeJson } from './util.mjs';
 
@@ -16,6 +16,9 @@ export function loadConfig() {
   if (config?.version !== 2) throw new Error(t('O claude-unify ainda não foi configurado nesta máquina. Rode /unify:setup.', 'claude-unify is not set up on this machine yet. Run /unify:setup.'));
   setLang(config.lang);
   setCloudRoot(config.cloudRoot);
+  // The Claude folder chosen at setup is the one synced, whoever starts the program.
+  if (config.claudeDir) process.env.CLAUDE_CONFIG_DIR = config.claudeDir;
+  else if (config.claudeDir === null) delete process.env.CLAUDE_CONFIG_DIR;
   return { exclude: [], roots: {}, ...config };
 }
 
@@ -30,17 +33,46 @@ export function log(message) {
   fs.appendFileSync(file, `[${new Date().toISOString()}] ${message}\n`);
 }
 
-const STALE_LOCK_MS = 15 * 60 * 1000;
+export function clearError(area) {
+  if (readJson(P.lastError(), null)?.area === area) fs.rmSync(P.lastError(), { force: true });
+}
+
+// Too much gone at once looks like an accident, not like a choice.
+export const tooManyGone = (gone, total) => (gone >= 5 && gone > total / 2) || (gone >= 3 && gone === total);
+
+// Another computer is using this id: this one takes a new one.
+export function changeMachineId(config) {
+  const machine = newMachineId(config.machine.replace(/-[0-9a-f]{4}$/, ''));
+  log(`machine id ${config.machine} is used by a copy of this computer; now ${machine}`);
+  writeJson(P.config(), { ...readJson(P.config(), {}), machine });
+  return { ...config, machine };
+}
+
+const STALE_LOCK_MS = 2 * 60 * 60 * 1000;
+const UNWRITTEN_LOCK_MS = 10 * 1000;
+function isStale(file) {
+  const age = Date.now() - fs.statSync(file).mtimeMs;
+  const pid = Number(fs.readFileSync(file, 'utf8'));
+  if (!pid) return age > UNWRITTEN_LOCK_MS;
+  try {
+    process.kill(pid, 0); // only checks that the process exists
+  } catch (err) {
+    if (err.code === 'ESRCH') return true;
+  }
+  return age > STALE_LOCK_MS;
+}
 export function acquireLock(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   try {
-    if (Date.now() - fs.statSync(file).mtimeMs > STALE_LOCK_MS) fs.rmSync(file, { force: true });
+    if (isStale(file)) fs.rmSync(file, { force: true });
   } catch {
     // no lock
   }
   try {
     fs.writeFileSync(file, String(process.pid), { flag: 'wx' });
-    return () => fs.rmSync(file, { force: true });
+    return () => {
+      if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === String(process.pid)) fs.rmSync(file, { force: true });
+    };
   } catch {
     return null;
   }
@@ -61,19 +93,50 @@ export function sync({ dryRun = false, confirmRemovals = false, config = loadCon
   if (!release) return { skipped: t('Outra sincronização já está em andamento.', 'Another sync is already running.') };
   try {
     return syncOnce({ dryRun, confirmRemovals, config });
+  } catch (err) {
+    err.area = 'config';
+    throw err;
   } finally {
     release();
   }
 }
 
-function syncOnce({ dryRun, confirmRemovals, config }) {
-  const cloud = openCloud(config);
+const fold = (s) => s.normalize('NFC').toLowerCase();
+// Where names ignore letter case, `MySkill` and `myskill` are one folder. Follows the
+// name the others use, so that removing one name never takes the other away.
+function alignNames({ local, winners, base, dryRun }) {
+  const mineByFold = new Map([...local.keys()].filter((id) => kindOf(id) === 'file').map((id) => [fold(id), id]));
+  const duplicates = [];
+  const at = (id) => path.join(claudeDir(), nameOf(id));
+  for (const [id, w] of winners) {
+    const mine = mineByFold.get(fold(id));
+    if (w.deleted || local.has(id) || !mine || !fs.existsSync(at(id))) continue;
+    if (base && equal(base.get(id), w.value)) continue; // renamed here
+    const other = winners.get(mine);
+    if (other && !other.deleted && mine < id) {
+      duplicates.push(id);
+      continue;
+    }
+    if (!dryRun) fs.renameSync(at(mine), at(id));
+    local.set(id, local.get(mine));
+    local.delete(mine);
+  }
+  return duplicates;
+}
+
+function syncOnce({ dryRun, confirmRemovals, config: given }) {
+  let config = given;
+  let cloud = openCloud(config);
+  if (!dryRun && writtenByCopy(cloud.key, path.join(cloud.ownDir, 'config.bin'), P.configMark())) {
+    config = changeMachineId(config);
+    cloud = openCloud(config);
+  }
   const { secrets } = cloud.options;
   const excluded = makeExcluder(config.exclude);
-  // An item over the limit is left alone everywhere: it is not a removal.
-  const large = [];
-  const snapshot = snapshotLocal({ secrets, onLarge: (id) => large.push(id) });
-  const keep = (id) => !excluded(id) && !large.includes(id) && (secrets || !id.startsWith('settings.env.'));
+  // An item that cannot be synced now is left alone everywhere: it is not a removal.
+  const held = new Map();
+  const snapshot = snapshotLocal({ secrets, onSkip: (id, reason) => !excluded(id) && held.set(id, reason) });
+  const keep = (id) => !excluded(id) && !held.has(id) && (secrets || !id.startsWith('settings.env.'));
   const saved = readJson(P.base(), null);
   const ownVersions = filterMap(new Map(Object.entries(saved?.versions || {})), keep);
   const base = saved ? filterMap(new Map(Object.entries(saved.values)), keep) : null;
@@ -81,7 +144,7 @@ function syncOnce({ dryRun, confirmRemovals, config }) {
 
   if (base && !confirmRemovals) {
     const gone = [...base.keys()].filter((id) => !local.has(id)).length;
-    if (gone >= 10 && gone > base.size / 2) {
+    if (tooManyGone(gone, base.size)) {
       throw new Error(t(`${gone} de ${base.size} itens sumiram desta máquina. Por segurança, nada foi sincronizado. Se a remoção foi de propósito, rode \`unify sync --confirm-removals\`.`,
         `${gone} of ${base.size} items disappeared from this machine. Nothing was synced, to be safe. If you removed them on purpose, run \`unify sync --confirm-removals\`.`));
     }
@@ -96,12 +159,19 @@ function syncOnce({ dryRun, confirmRemovals, config }) {
       if (newer(v, winners.get(id))) winners.set(id, { ...v, value });
     }
   }
+  const duplicates = alignNames({ local, winners, base, dryRun });
+  // The same path can be written in two ways (Windows and the others): not a change.
+  for (const [id, w] of winners) {
+    const mine = local.get(id);
+    if (mine && !w.deleted && !equal(mine, w.value) && equal(fromPortable(mine), fromPortable(w.value))) local.set(id, w.value);
+  }
   const remote = new Map([...winners].filter(([, v]) => !v.deleted).map(([id, v]) => [id, v.value]));
   const { merged, conflicts } = merge3({ base, local, remote });
+  for (const id of duplicates) merged.delete(id);
   const localOps = diff(local, merged);
   const published = new Map([...ownVersions].filter(([, v]) => !v.deleted).map(([id, v]) => [id, v.value]));
   const sendOps = diff(published, merged).filter((o) => equal(o.to, local.get(o.id)));
-  if (dryRun) return { dryRun: true, localOps, sendOps, conflicts, firstSync: !base, others: cloud.others.length, large };
+  if (dryRun) return { dryRun: true, localOps, sendOps, conflicts, firstSync: !base, others: cloud.others.length, held: [...held] };
 
   const { done, failed } = applyLocal(localOps, cloud);
   const failedIds = new Set(failed.map((f) => f.id));
@@ -123,15 +193,22 @@ function syncOnce({ dryRun, confirmRemovals, config }) {
     else versions[id] = { rev: (w?.rev || 0) + 1, at, by: config.machine, ...(value === undefined ? { deleted: true } : { value }) };
   }
 
-  publish(cloud, config, versions, at);
-  writeJson(P.base(), { values: Object.fromEntries(values), versions });
-  fs.rmSync(P.lastError(), { force: true });
+  for (const id of held.keys()) {
+    if (saved?.versions?.[id]) versions[id] = saved.versions[id];
+    if (saved?.values?.[id]) values.set(id, saved.values[id]);
+  }
+
+  const packs = publish(cloud, config, versions, at, saved?.packs || {});
+  writeJson(P.base(), { values: Object.fromEntries(values), versions, packs });
+  clearError('config');
   pruneBackups();
-  return { ...report({ config, at, done, failed, conflicts, sendOps }), large };
+  return { ...report({ config, at, done, failed, conflicts, sendOps }), held: [...held] };
 }
 
-// Contents go first, the list goes last: a listed file is already on its way.
-function publish(cloud, config, versions, at) {
+// Contents go first, the list goes last: a listed file is already on its way. `known`
+// has the size of each package written whole; another size means it was cut short.
+function publish(cloud, config, versions, at, known) {
+  const packs = {};
   const filesDir = path.join(cloud.ownDir, 'files');
   fs.mkdirSync(filesDir, { recursive: true });
   const wanted = new Set();
@@ -140,13 +217,20 @@ function publish(cloud, config, versions, at) {
     const name = `${v.value.hash}.pack`;
     wanted.add(name);
     const src = path.join(claudeDir(), nameOf(id));
-    if (!fs.existsSync(path.join(filesDir, name)) && equal(entryHash(src), v.value)) writePack(cloud.key, src, path.join(filesDir, name));
+    const dst = path.join(filesDir, name);
+    const size = () => (fs.existsSync(dst) ? fs.statSync(dst).size : -1);
+    if (size() !== known[name]) {
+      if (!equal(entryHash(src), v.value)) continue;
+      writePack(cloud.key, src, dst);
+    }
+    packs[name] = size();
   }
   const file = path.join(cloud.ownDir, 'config.bin');
   if (!equal(readSealedJson(cloud.key, file)?.items, versions)) {
-    writeSealedJson(cloud.key, file, { v: 1, machine: config.machine, at, items: versions });
+    writeOwn(cloud.key, file, { v: 1, machine: config.machine, at, items: versions }, P.configMark());
   }
   pruneCloudDir(filesDir, wanted);
+  return packs;
 }
 
 function report({ config, at, done, failed, conflicts, sendOps }) {

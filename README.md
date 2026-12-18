@@ -56,10 +56,11 @@ Para abrir em outro computador uma conversa de um projeto, a pasta do projeto pr
 - `--password`, no primeiro computador e em um terminal seu, protege o conteúdo com uma senha extra. Use `--password` também nos outros: assim o setup recusa a pasta se alguém tiver tirado a proteção. Se você perder a senha, a cópia da nuvem não pode ser lida.
 - **Uma conversa por vez em um lugar.** Se a mesma conversa for continuada em dois computadores ao mesmo tempo, fica a mais longa e a outra vai para `~/.claude-unify/backups`.
 - O Claude Code apaga conversas com mais de 30 dias. Para guardar mais, use `--keep-days 365` no setup.
+- Apagar uma conversa ou memória em um computador apaga nos outros, com cópia em `~/.claude-unify/backups` por 30 dias. Se a conversa apagada for a mais antiga de todas, ela volta, porque o programa não a distingue da limpeza por idade do Claude Code. O histórico digitado só soma linhas: apagar uma em um computador não apaga nos outros.
 - Skills e pastas com mais de 64 MB ficam de fora, com aviso. Atalhos que apontam para fora da skill não são enviados.
 - O Claude Code dentro do navegador (claude.ai/code) não usa esta pasta.
 
-Antes de mudar ou apagar algo, o programa guarda uma cópia em `~/.claude-unify/backups`. As cópias ficam por 30 dias. Se 10 ou mais itens, e mais da metade do total, sumirem de um computador de uma vez, ele para e pede confirmação antes de repassar a remoção.
+Antes de mudar ou apagar algo, o programa guarda uma cópia em `~/.claude-unify/backups`. As cópias ficam por 30 dias. Se 5 ou mais itens, e mais da metade do total, sumirem de um computador de uma vez (ou tudo, a partir de 3), ele para e pede confirmação antes de repassar a remoção.
 
 ---
 
@@ -113,10 +114,11 @@ To open a project's conversation on another computer, the project folder must ex
 - `--password`, on the first computer and in a terminal of your own, protects the content with an extra password. Use `--password` on the others too: setup then refuses the folder if someone removed the protection. If you lose the password, the cloud copy cannot be read.
 - **One conversation, one place at a time.** If the same conversation is continued on two computers at once, the longer one stays and the other goes to `~/.claude-unify/backups`.
 - Claude Code deletes conversations older than 30 days. To keep them longer, use `--keep-days 365` in setup.
+- Deleting a conversation or a memory on one computer deletes it on the others, with a copy in `~/.claude-unify/backups` for 30 days. If the deleted conversation is the oldest of all, it comes back, because the program cannot tell it from Claude Code's own cleaning by age. Typed history only adds lines: deleting one on a computer does not delete it on the others.
 - Skills and folders over 64 MB stay out, with a notice. Links that point outside the skill are not sent.
 - Claude Code in the browser (claude.ai/code) does not use this folder.
 
-Before changing or deleting anything, the program keeps a copy in `~/.claude-unify/backups`. Copies are kept for 30 days. If 10 or more items, and more than half of the total, disappear from a computer at once, it stops and asks for confirmation before passing the removal on.
+Before changing or deleting anything, the program keeps a copy in `~/.claude-unify/backups`. Copies are kept for 30 days. If 5 or more items, and more than half of the total, disappear from a computer at once (or everything, from 3 up), it stops and asks for confirmation before passing the removal on.
 
 ### Development
 

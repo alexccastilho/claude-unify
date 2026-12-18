@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readSealedJson, writeSealedJson } from './cloud.mjs';
 import { P, fromPortableString, toPortableString } from './paths.mjs';
-import { equal } from './util.mjs';
+import { equal, realFile } from './util.mjs';
 
 const PUBLISH_EVERY = 5 * 60 * 1000;
 
@@ -46,7 +46,8 @@ export function syncHistory(cloud, { dryRun = false } = {}) {
   let added = 0;
   if (extra.length) {
     all = [...mine, ...extra].sort((a, b) => a.timestamp - b.timestamp);
-    const tmp = `${P.history()}.unify-tmp`;
+    const file = realFile(P.history());
+    const tmp = `${file}.unify-tmp`;
     fs.mkdirSync(path.dirname(tmp), { recursive: true });
     fs.writeFileSync(tmp, `${all.map((e) => JSON.stringify(e)).join('\n')}\n`, { mode: 0o600 });
     let current = '';
@@ -58,7 +59,7 @@ export function syncHistory(cloud, { dryRun = false } = {}) {
     // Claude Code wrote meanwhile: give up now, the next pass joins everything.
     if (current === text) {
       try {
-        fs.renameSync(tmp, P.history());
+        fs.renameSync(tmp, file);
         added = extra.length;
       } catch {
         // file in use

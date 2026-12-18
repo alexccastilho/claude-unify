@@ -25,8 +25,9 @@ export function world() {
     fs.mkdirSync(home, { recursive: true });
     const c = (...p) => path.join(home, '.claude', ...p);
     const spawn = (args, extra = {}) => {
-      const env = { ...process.env, CLAUDE_UNIFY_HOME: home, CLAUDE_UNIFY_CLAUDE_BIN: FAKE, CLAUDE_UNIFY_NO_WATCH: '1', CLAUDE_UNIFY_LANG: 'en', ...extra };
+      const env = { ...process.env, CLAUDE_UNIFY_HOME: home, CLAUDE_UNIFY_CLAUDE_BIN: FAKE, CLAUDE_UNIFY_NO_WATCH: '1', CLAUDE_UNIFY_LANG: 'en' };
       for (const k of ['CLAUDE_CONFIG_DIR', 'CLAUDE_UNIFY_DIR', 'CLAUDECODE']) delete env[k];
+      Object.assign(env, extra);
       return spawnSync(process.execPath, [BIN, ...args], { env, encoding: 'utf8' });
     };
     const run = (...args) => {
