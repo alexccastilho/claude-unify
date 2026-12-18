@@ -3,6 +3,8 @@
   "description": "The same Claude Code on all your computers: plugins, MCP, skills, settings, memory and conversations, through your own cloud folder.",
   "version": "2.0.0",
   "author": { "name": "claude-unify contributors" },
+  "homepage": "https://github.com/alexccastilho/claude-unify",
+  "repository": "https://github.com/alexccastilho/claude-unify",
   "license": "MIT",
   "keywords": ["sync", "settings", "sessions", "google-drive", "onedrive", "dropbox", "icloud"]
 }

@@ -2,7 +2,7 @@
 
 **The same Claude Code on all your computers.** Plugins, MCP servers, skills, agents, settings, instructions, memory, typed history and conversations, kept equal through a cloud folder you already have: Google Drive, OneDrive, Dropbox or iCloud.
 
-[Português](#português) · [English](#english)
+**Instalar / Install / Instalar:** [Português](#português) · [English](#english) · [Español](#español)
 
 ---
 
@@ -17,15 +17,29 @@ Você continua em casa a conversa que começou no trabalho. Instala um plugin em
 
 ### Instalar
 
-Dentro do Claude Code, em cada computador:
+**No primeiro computador:**
+
+1. Instale o [Node.js](https://nodejs.org) (versão LTS) e confira se o aplicativo da sua nuvem está aberto e conectado.
+2. Abra o Claude Code e envie estes três comandos, um de cada vez:
 
 ```
-/plugin marketplace add OWNER/claude-unify
+/plugin marketplace add alexccastilho/claude-unify
+```
+
+```
 /plugin install unify@claude-unify
+```
+
+```
 /unify:setup
 ```
 
-O `setup` procura a pasta de nuvem, pergunta o que você quer sincronizar, mostra uma prévia e só age depois do seu sim. No segundo computador, espere a nuvem terminar de baixar antes de rodar.
+3. Responda às perguntas do `setup`. Ele procura a pasta de nuvem, pergunta o que você quer sincronizar, mostra uma prévia e só age depois do seu sim.
+4. Feche e abra o Claude Code.
+
+**Em cada um dos outros computadores:** entre na mesma conta de nuvem, espere ela terminar de baixar os arquivos e repita os passos acima.
+
+Para conferir, rode `/unify:status`. Se `/unify:setup` não aparecer logo depois da instalação, feche e abra o Claude Code.
 
 ### No dia a dia
 
@@ -75,15 +89,29 @@ Continue at home the conversation you started at work. Install a plugin on one c
 
 ### Install
 
-Inside Claude Code, on each computer:
+**On the first computer:**
+
+1. Install [Node.js](https://nodejs.org) (LTS version) and check that your cloud app is open and signed in.
+2. Open Claude Code and send these three commands, one at a time:
 
 ```
-/plugin marketplace add OWNER/claude-unify
+/plugin marketplace add alexccastilho/claude-unify
+```
+
+```
 /plugin install unify@claude-unify
+```
+
+```
 /unify:setup
 ```
 
-`setup` finds the cloud folder, asks what you want to sync, shows a preview and only acts after your yes. On the second computer, let the cloud app finish downloading first.
+3. Answer the questions from `setup`. It finds the cloud folder, asks what you want to sync, shows a preview and only acts after your yes.
+4. Close and reopen Claude Code.
+
+**On each of the other computers:** sign in to the same cloud account, let it finish downloading the files and repeat the steps above.
+
+To check, run `/unify:status`. If `/unify:setup` does not show up right after installing, close and reopen Claude Code.
 
 ### Day to day
 
@@ -120,7 +148,83 @@ To open a project's conversation on another computer, the project folder must ex
 
 Before changing or deleting anything, the program keeps a copy in `~/.claude-unify/backups`. Copies are kept for 30 days. If 5 or more items, and more than half of the total, disappear from a computer at once (or everything, from 3 up), it stops and asks for confirmation before passing the removal on.
 
-### Development
+---
+
+## Español
+
+Sigues en casa la conversación que empezaste en el trabajo. Instalas un plugin en un ordenador y aparece en el otro. No hay servidor de claude-unify ni cuenta nueva: tus datos solo pasan por tu propia carpeta en la nube, y cada persona tiene su configuración.
+
+### Requisitos
+
+- Claude Code y [Node.js](https://nodejs.org) 22 o más reciente.
+- La aplicación de Google Drive, OneDrive, Dropbox o iCloud instalada, con la **misma cuenta** en todos los ordenadores.
+
+### Instalar
+
+**En el primer ordenador:**
+
+1. Instala [Node.js](https://nodejs.org) (versión LTS) y comprueba que la aplicación de tu nube esté abierta y conectada.
+2. Abre Claude Code y envía estos tres comandos, uno por uno:
+
+```
+/plugin marketplace add alexccastilho/claude-unify
+```
+
+```
+/plugin install unify@claude-unify
+```
+
+```
+/unify:setup
+```
+
+3. Responde a las preguntas de `setup`. Busca la carpeta de la nube, pregunta qué quieres sincronizar, muestra una vista previa y solo actúa después de tu sí.
+4. Cierra y vuelve a abrir Claude Code.
+
+**En cada uno de los demás ordenadores:** entra en la misma cuenta de la nube, espera a que termine de descargar los archivos y repite los pasos anteriores.
+
+Para comprobarlo, ejecuta `/unify:status`. Si `/unify:setup` no aparece justo después de instalar, cierra y vuelve a abrir Claude Code.
+
+Claude te habla en español durante la instalación. Los avisos propios del programa salen en inglés o en portugués.
+
+### En el día a día
+
+No hay que hacer nada. Los cambios suelen llegar en menos de un minuto después de que la nube entrega los archivos. Los plugins, MCP y ajustes nuevos se cargan al reiniciar Claude Code.
+
+| Comando | Para qué |
+|---|---|
+| `/unify:status` | ver si todo está bien y qué programas faltan aquí |
+| `/unify:pause` | pausar en este ordenador (`/unify:pause resume` lo reanuda) |
+| `/unify:uninstall` | desactivarlo en este ordenador, sin borrar datos |
+
+### Qué se sincroniza
+
+| Se sincroniza | No se sincroniza |
+|---|---|
+| plugins y marketplaces | el inicio de sesión de Claude Code: hazlo una vez en cada ordenador |
+| servidores MCP del usuario | los inicios de sesión de MCP hechos en el navegador |
+| skills, agentes, comandos, reglas, hooks y scripts de `~/.claude` | programas externos: `status` muestra los que faltan, sin instalarlos |
+| `settings.json` y el `CLAUDE.md` global | los archivos de tus proyectos |
+| conversaciones, memoria e historial escrito | |
+
+Para abrir en otro ordenador una conversación de un proyecto, la carpeta del proyecto debe existir allí. Los proyectos en la carpeta del usuario o en la nube se reconocen aunque las rutas sean diferentes. Para los demás, usa `--root nombre=carpeta` en el setup, con el mismo nombre en todos.
+
+### Límites que debes conocer
+
+- **Quien abra tu cuenta en la nube puede leer todo esto.** Las conversaciones y, por defecto, las contraseñas de MCP son legibles en la carpeta `ClaudeUnify`. Quien pueda modificar esa carpeta también puede hacer que se ejecuten comandos en tus ordenadores, porque los hooks y los MCP son comandos. **Nunca compartas esa carpeta** y activa la verificación en dos pasos en la cuenta.
+- `--no-secrets`, en el primer ordenador, deja `env` y `headers` de los MCP y `settings.env` fuera de la nube. Las contraseñas escritas directamente en el comando o en la dirección de un MCP sí se envían.
+- `--password`, en el primer ordenador y en una terminal tuya, protege el contenido con una contraseña adicional. Usa `--password` también en los demás: así el setup rechaza la carpeta si alguien quitó la protección. Si pierdes la contraseña, la copia de la nube no se puede leer.
+- **Una conversación, en un solo lugar a la vez.** Si continúas la misma conversación en dos ordenadores al mismo tiempo, se queda la más larga y la otra va a `~/.claude-unify/backups`.
+- Claude Code borra las conversaciones de más de 30 días. Para conservarlas más tiempo, usa `--keep-days 365` en el setup.
+- Borrar una conversación o memoria en un ordenador la borra en los demás, con una copia en `~/.claude-unify/backups` durante 30 días. Si la conversación borrada es la más antigua de todas, vuelve, porque el programa no la distingue de la limpieza por antigüedad de Claude Code. El historial escrito solo suma líneas: borrar una en un ordenador no la borra en los demás.
+- Las skills y carpetas de más de 64 MB quedan fuera, con un aviso. Los enlaces que apuntan fuera de la skill no se envían.
+- Claude Code en el navegador (claude.ai/code) no usa esta carpeta.
+
+Antes de cambiar o borrar algo, el programa guarda una copia en `~/.claude-unify/backups`. Las copias se conservan 30 días. Si 5 o más elementos, y más de la mitad del total, desaparecen de un ordenador a la vez (o todo, a partir de 3), se detiene y pide confirmación antes de transmitir el borrado.
+
+---
+
+## Development
 
 No dependencies. `npm test` runs everything on fake machines in a temporary folder and never touches your `~/.claude`. `node bin/unify.mjs help` lists all the options.
 

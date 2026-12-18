@@ -1,4 +1,4 @@
-# Security / Segurança
+# Security / Segurança / Seguridad
 
 ## English
 
@@ -19,3 +19,13 @@ Report a vulnerability privately through **Security > Report a vulnerability** o
 - O programa não tem dependências, não fala com servidor próprio e não envia telemetria. Quem baixa os plugins e marketplaces é o próprio Claude Code.
 
 Avise sobre uma falha de forma privada em **Security > Report a vulnerability** no GitHub. Não abra um aviso público e nunca anexe arquivos das pastas `ClaudeUnify` ou `~/.claude`.
+
+## Español
+
+- Límite de confianza: la carpeta `ClaudeUnify` de tu nube. Quien pueda escribir en ella puede cambiar hooks y servidores MCP, que ejecutan comandos en tus ordenadores. No la compartas.
+- Sin `--password`, el contenido es tan privado como tu cuenta en la nube. Con ella, se cifra con AES-256-GCM y una clave derivada con scrypt. Los tamaños, las fechas y los nombres de las máquinas siguen visibles. La clave derivada se guarda en `~/.claude-unify/config.json`, legible por tu usuario.
+- Los nombres y rutas que vienen de la nube se validan y nunca escriben fuera de las carpetas de Claude Code. La excepción es una skill o archivo que tú mismo enlazaste: se actualiza en su lugar real, con copia de seguridad.
+- Los servidores MCP se añaden con el comando `claude`. Por un instante, sus contraseñas son visibles para otros programas de ese ordenador que puedan listar los comandos en ejecución.
+- El programa no tiene dependencias, no contacta con ningún servidor propio y no envía telemetría. Es Claude Code quien descarga los plugins y marketplaces.
+
+Informa de una vulnerabilidad de forma privada en **Security > Report a vulnerability** en GitHub. No abras un aviso público y nunca adjuntes archivos de las carpetas `ClaudeUnify` o `~/.claude`.
